@@ -1,9 +1,12 @@
-/* Sparrow OS kernel, initial original implementation (no linked runtime). */
+/* Sparrow OS kernel, original implementation (no linked runtime). */
 #include "boot.h"
 #include "font.h"
+#include "memory.h"
+#include "exceptions.h"
 
 static BootInfo hw;
 static unsigned view=0, shift_down=0, e0=0;
+static int memory_ok,break_ok;
 static char vendor[13], cpu_brand[49];
 static char cmd[80]; static unsigned cmdlen;
 #define LINES 10
@@ -67,6 +70,52 @@ static void logline(const char*s){
     if(line_count==LINES){for(unsigned j=1;j<LINES;j++)copy(lines[j-1],lines[j],LINE_CAP);line_count--;}
     copy(lines[line_count++],s,LINE_CAP);serial(s);serial("\n");
 }
+static void hex(char*out,u64 n){
+    const char*digits="0123456789ABCDEF";
+    for(unsigned i=0;i<16;i++)out[i]=digits[(n>>(60-4*i))&15];
+    out[16]=0;
+}
+static void diagnostic_line(const char*label,u64 value){
+    char num[17];hex(num,value);serial(label);serial(num);serial("\n");
+}
+void kernel_exception(u64 vector,u64 error,u64 rip,u64 cr2){
+    serial("SPARROW: PANIC - CPU EXCEPTION\n");
+    diagnostic_line("VECTOR: ",vector);diagnostic_line("ERROR: ",error);
+    diagnostic_line("RIP: ",rip);
+    if(vector==14)diagnostic_line("CR2: ",cr2);
+    if(hw.frame){
+        int w=hw.width,h=hw.height;char a[72],n[24];
+        box(0,0,w,h,0x211522);
+        text(32,42,"SPARROW OS / KERNEL STOP",3,0xffaaaa);
+        text(32,92,"CPU EXCEPTION DETECTED",2,ink);
+        copy(a,"VECTOR: ",72);number(n,vector);append(a,n,72);text(32,144,a,2,ink);
+        copy(a,"ERROR: ",72);hex(n,error);append(a,n,72);text(32,180,a,1,muted);
+        copy(a,"INSTRUCTION: ",72);hex(n,rip);append(a,n,72);text(32,205,a,1,muted);
+        if(vector==14){copy(a,"FAULT ADDRESS: ",72);hex(n,cr2);append(a,n,72);text(32,230,a,1,muted);}
+        text(32,276,"EXECUTION HALTED. RESTART THE MACHINE.",1,teal);
+    }
+    for(;;)__asm__ volatile("cli; hlt");
+}
+static int memory_test(void){
+    PhysStats before=phys_stats();
+    if(before.free_pages<3)return 0;
+    u64 a=phys_alloc(1),b=phys_alloc(2);
+    int ok=a&&b&&a%PAGE_SIZE==0&&b%PAGE_SIZE==0&&
+        (a+PAGE_SIZE<=b||b+2*PAGE_SIZE<=a)&&
+        !phys_alloc(0)&&!phys_alloc(before.total_pages+1);
+    PhysStats mid=phys_stats();
+    ok=ok&&mid.free_pages+3==before.free_pages&&mid.live_allocations==before.live_allocations+2;
+    if(a){ok=(!phys_free(a,2))&&ok;ok=phys_free(a,1)&&ok;ok=(!phys_free(a,1))&&ok;}
+    if(b)ok=phys_free(b,2)&&ok;
+    PhysStats after=phys_stats();
+    return ok&&after.free_pages==before.free_pages&&after.live_allocations==before.live_allocations;
+}
+static void memory_info(void){
+    PhysStats p=phys_stats();char line[72],n[24];
+    copy(line,"MANAGED PAGES: ",72);number(n,p.total_pages);append(line,n,72);logline(line);
+    copy(line,"FREE PAGES: ",72);number(n,p.free_pages);append(line,n,72);logline(line);
+    copy(line,"LIVE ALLOCATIONS: ",72);number(n,p.live_allocations);append(line,n,72);logline(line);
+}
 static void draw(void){
     if(!hw.frame)return;
     int w=hw.width,h=hw.height,small=w<800;
@@ -77,7 +126,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     box(m,13,22,22,teal);box(m+4,17,14,14,deep);box(m+10,9,6,30,teal);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.1  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.2  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM"};
     for(unsigned i=0;i<3;i++){int tx=m+(int)i*(small?126:154);box(tx,h-33,small?118:144,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -97,8 +146,9 @@ static void draw(void){
           text(m+16,wy+15,"BOOT CHECK",2,ink);
           text(m+16,wy+44,"[ PASS ]  ORIGINAL BOOT ENTRY",1,teal);
           text(m+16,wy+62,"[ PASS ]  EXIT BOOT SERVICES",1,teal);
-          if(wh>100)text(m+16,wy+80,"[ READY ] TERMINAL AND KEY INPUT",1,teal);
-          if(wh>132)text(m+16,wy+110,"PRESS F2 TO OPEN THE TERMINAL. TYPE HELP.",1,muted);
+          if(wh>100)text(m+16,wy+80,memory_ok?"[ PASS ] PHYSICAL PAGE ALLOCATOR":"[ FAIL ] PHYSICAL PAGE ALLOCATOR",1,memory_ok?teal:0xffaaaa);
+          if(wh>122)text(m+16,wy+98,break_ok?"[ PASS ] OWN IDT / BREAKPOINT RETURN":"[ FAIL ] OWN IDT SELF TEST",1,break_ok?teal:0xffaaaa);
+          if(wh>150)text(m+16,wy+126,"PRESS F2 TO OPEN THE TERMINAL. TYPE HELP.",1,muted);
         }
     }else if(view==1){
         int top=y-8, bh=h-top-taskh-14;box(m,top,w-2*m,bh,border);box(m+1,top+1,w-2*m-2,bh-2,0x0b1323);
@@ -115,10 +165,14 @@ static void draw(void){
         text(m+16,y+76,cpu_brand,1,muted);
         copy(a,"MEMORY MAP ENTRIES: ",72);char n[24];number(n,hw.map_entries);append(a,n,72);text(m+16,y+100,a,1,ink);
         copy(a,"CONVENTIONAL RAM: ",72);number(n,hw.conventional_bytes/(1024*1024));append(a,n,72);append(a," MB",72);text(m+16,y+125,a,1,ink);
-        text(m+16,y+156,"KERNEL: NATIVE X86-64 / ORIGINAL UEFI HANDOFF",1,ink);
-        text(m+16,y+182,"INPUT: LEGACY PS/2 AND SERIAL; NO USB DRIVER YET.",1,muted);
-        text(m+16,y+208,"FILESYSTEM, NETWORK, AUDIO AND APP ABIS: PLANNED.",1,muted);
-        text(m+16,y+234,"NO THIRD-PARTY OPERATING SYSTEM CODE INCLUDED.",1,teal);
+        PhysStats p=phys_stats();
+        copy(a,"MANAGED 4K PAGES: ",72);number(n,p.total_pages);append(a,n,72);text(m+16,y+156,a,1,ink);
+        copy(a,"FREE 4K PAGES: ",72);number(n,p.free_pages);append(a,n,72);text(m+16,y+181,a,1,teal);
+        copy(a,"LIVE ALLOCATIONS: ",72);number(n,p.live_allocations);append(a,n,72);text(m+16,y+206,a,1,ink);
+        copy(a,"BREAKPOINT RETURNS: ",72);number(n,exceptions_break_count());append(a,n,72);text(m+16,y+231,a,1,teal);
+        text(m+16,y+263,"IDT: OWN TABLE / INTERRUPTS MASKED",1,ink);
+        text(m+16,y+289,"PAGING AND GDT STILL INHERITED FROM UEFI.",1,muted);
+        text(m+16,y+315,"DRIVERS, USER PROCESSES AND APP ABIS: PLANNED.",1,muted);
     }
 }
 static int parse_u(const char **s,u64 *n){*n=0;unsigned c=0;while(**s>='0'&&**s<='9'){if(c++>=8)return 0;*n=*n*10+(unsigned)(*(*s)++-'0');}return c!=0;}
@@ -130,8 +184,13 @@ static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)|
 }
 static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
-    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM");}
+    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM");}
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
+    else if(eq(cmd,"mem"))memory_info();
+    else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
+    else if(eq(cmd,"break")){u64 prev=exceptions_break_count();exceptions_break_test();logline(exceptions_break_count()==prev+1?"BREAKPOINT RETURN: PASS":"BREAKPOINT RETURN: FAIL");}
+    else if(eq(cmd,"gpfaulttest"))exceptions_gp_test();
+    else if(eq(cmd,"faulttest"))exceptions_fatal_test();
     else if(eq(cmd,"clear"))line_count=0;
     else if(eq(cmd,"desktop"))view=0;
     else if(eq(cmd,"system"))view=2;
@@ -159,8 +218,13 @@ static void scan(u8 k){
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.1\n");
-    logline("SPARROW OS 0.1 / NATIVE X86-64");
+    serial("SPARROW: ORIGINAL KERNEL 0.2\n");
+    exceptions_init();
+    exceptions_break_test();break_ok=exceptions_break_count()==1;
+    serial(break_ok?"SPARROW: IDT BREAKPOINT PASS\n":"SPARROW: IDT BREAKPOINT FAIL\n");
+    memory_ok=phys_init(hw.memory_map,hw.memory_map_bytes,hw.memory_desc_size,hw.frame,hw.frame_bytes)&&memory_test();
+    serial(memory_ok?"SPARROW: PHYS ALLOCATOR PASS\n":"SPARROW: PHYS ALLOCATOR FAIL\n");
+    logline("SPARROW OS 0.2 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){

@@ -2,7 +2,7 @@
 """Verify the disk's GPT CRCs, EFI filesystem and embedded native executable."""
 import struct, zlib, pathlib, hashlib, sys, uuid
 root=pathlib.Path(__file__).resolve().parents[1]
-img=(root/'build/SparrowOS-0.1.img').read_bytes()
+img=(root/'build/SparrowOS-0.2.img').read_bytes()
 payload=(root/'build/BOOTX64.EFI').read_bytes()
 def u(fmt,data,off):return struct.unpack_from('<'+fmt,data,off)
 def sector(n):return img[n*512:(n+1)*512]

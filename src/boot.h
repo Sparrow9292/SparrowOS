@@ -11,6 +11,8 @@ typedef struct {
     u32 width, height, pitch, pixel_format;
     ColorMasks masks;
     u32 map_entries;
+    const void *memory_map;
+    usize memory_map_bytes, memory_desc_size;
 } BootInfo;
 void enter_kernel(BootInfo *info) __attribute__((noreturn));
 void kernel_main(const BootInfo *info) __attribute__((noreturn));

@@ -1,5 +1,6 @@
 /* Sparrow OS: original UEFI handoff implementation. No UEFI SDK or runtime library. */
 #include "boot.h"
+#include "memory.h"
 #define EFI_ABI __attribute__((ms_abi))
 typedef u64 Status;
 typedef struct { u32 a; u16 b,c; u8 d[8]; } Guid;
@@ -25,7 +26,6 @@ typedef struct {
     usize framebuffer_size;
 } GraphicsMode;
 typedef struct { void *query,*set,*blt; GraphicsMode *mode; } Graphics;
-typedef struct { u32 type,pad; u64 physical,virtual_address,pages,attributes; } MemoryDesc;
 typedef Status (EFI_ABI *LocateProtocol)(const Guid*,void*,void**);
 typedef Status (EFI_ABI *MemoryMap)(usize*,void*,usize*,usize*,u32*);
 typedef Status (EFI_ABI *ExitBoot)(void*,usize);
@@ -64,6 +64,7 @@ EFI_ABI Status efi_main(void *image,SystemTable *st) {
             if(attempt==0) diag(st);
             return s?s:1;
         }
+        handoff.memory_map=map_buffer;handoff.memory_map_bytes=len;handoff.memory_desc_size=desc_size;
         handoff.ram_bytes=0; handoff.conventional_bytes=0; handoff.map_entries=0;
         for(usize pos=0;pos+sizeof(MemoryDesc)<=len;pos+=desc_size) {
             MemoryDesc *d=(MemoryDesc*)(map_buffer+pos);
