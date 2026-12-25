@@ -5,10 +5,12 @@
 #include "exceptions.h"
 #include "gdt.h"
 #include "paging.h"
+#include "scheduler.h"
 
 static BootInfo hw;
 static unsigned view=0, shift_down=0, e0=0;
-static int memory_ok,break_ok,gdt_ok,vm_ok,ist_ok;
+static int memory_ok,break_ok,gdt_ok,vm_ok,ist_ok,sched_ok;
+static u64 last_tasks_draw;
 static char vendor[13], cpu_brand[49];
 static char cmd[80]; static unsigned cmdlen;
 #define LINES 10
@@ -156,6 +158,50 @@ static void vm_info(void){
     number(n,p.absent_faults);append(line,n,72);logline(line);
     copy(line,"STACK GUARD FAULTS: ",72);number(n,p.guard_faults);append(line,n,72);logline(line);
 }
+static void task_info(void){
+    ScheduleStats q=scheduler_stats();char line[72],n[24];
+    copy(line,"TIMER TICKS: ",72);number(n,q.ticks);append(line,n,72);logline(line);
+    copy(line,"CONTEXT SWITCHES: ",72);number(n,q.switches);append(line,n,72);logline(line);
+    for(unsigned i=0;i<WORKER_COUNT;i++){
+        copy(line,i?"WORKER B: ":"WORKER A: ",72);number(n,q.work[i]);append(line,n,72);logline(line);
+    }
+    logline(q.enabled?"WORKERS: RUNNABLE":"WORKERS: PAUSED");
+    copy(line,"CONTEXT ERRORS: ",72);number(n,q.faults);append(line,n,72);logline(line);
+}
+static void draw_tasks(void){
+    if(!hw.frame)return;
+    const int w=hw.width,h=hw.height,small=w<800,m=small?16:32,y=small?78:94;
+    ScheduleStats q=scheduler_stats();last_tasks_draw=q.ticks;
+    box(m,y-4,w-2*m,h-y-54,panel);
+    text(m+16,y+15,"TASK MONITOR",2,ink);
+    text(m+16,y+43,"NATIVE KERNEL TASKS / ROUND ROBIN / IRQ0",1,teal);
+    char n[32],tmp[24];int cw=(w-2*m-48)/3;
+    number(n,q.ticks);card(m+16,y+62,cw,84,"TIMER TICKS",n,"PIT ~100 HZ");
+    number(n,q.switches);card(m+24+cw,y+62,cw,84,"SWITCHES",n,"PREEMPTIVE");
+    number(n,q.faults);card(m+32+2*cw,y+62,cw,84,"CONTEXT ERRORS",n,q.faults?"FAILED":"REGISTER / STACK OK");
+    int rows=y+171;
+    text(m+16,rows,"TASK / STATE",1,muted);
+    text(m+(w-2*m)*42/100,rows,"CPU TICKS",1,muted);
+    text(m+(w-2*m)*60/100,rows,"DISPATCHES",1,muted);
+    text(m+(w-2*m)*78/100,rows,"ITERATIONS",1,muted);
+    const char* names[]={"0  DESKTOP","1  WORKER A","2  WORKER B"};
+    for(unsigned i=0;i<TASK_COUNT;i++){
+        int ry=rows+22+i*66;box(m+16,ry,w-2*m-32,58,0x102337);
+        text(m+26,ry+9,names[i],small?1:2,ink);
+        text(m+26,ry+33,i&& !q.enabled?"PAUSED":i==q.running?"RUNNING":"READY",1,i&&!q.enabled?muted:teal);
+        number(n,q.task_ticks[i]);text(m+(w-2*m)*42/100,ry+12,n,1,ink);
+        number(n,q.dispatches[i]);text(m+(w-2*m)*60/100,ry+12,n,1,ink);
+        if(i){number(n,q.work[i-1]);text(m+(w-2*m)*78/100,ry+12,n,1,teal);}
+        else text(m+(w-2*m)*78/100,ry+12,"--",1,muted);
+        int bw=(w-2*m)*35/100;
+        box(m+(w-2*m)*42/100,ry+35,bw,6,0x29495b);
+        unsigned share=q.ticks?(unsigned)(q.task_ticks[i]*100/q.ticks):0;
+        box(m+(w-2*m)*42/100,ry+35,bw*share/100,6,teal);
+        number(tmp,share);append(tmp,"%",sizeof(tmp));text(m+(w-2*m)*78/100,ry+31,tmp,1,muted);
+    }
+    text(m+16,rows+235,"P: PAUSE / RESUME WORKERS   /   F2: TASKS, SCHEDTEST",1,teal);
+    text(m+16,rows+258,"KERNEL THREADS SHARE ONE ADDRESS SPACE. USER PROCESSES NOT YET.",1,muted);
+}
 static void draw(void){
     if(!hw.frame)return;
     int w=hw.width,h=hw.height,small=w<800;
@@ -166,10 +212,10 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.3.1  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.4  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
-    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM"};
-    for(unsigned i=0;i<3;i++){int tx=m+(int)i*(small?126:154);box(tx,h-33,small?118:144,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
+    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS"};
+    for(unsigned i=0;i<4;i++){int tx=m+(int)i*(small?126:154);box(tx,h-33,small?118:144,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
     text(w-132,h-25,"LOCAL CORE",1,teal);
     if(view==0){
         text(m,y,"INDEPENDENT CORE",small?2:3,ink);
@@ -190,7 +236,8 @@ static void draw(void){
           if(wh>122)text(m+16,wy+98,break_ok?"[ PASS ] OWN IDT / BREAKPOINT RETURN":"[ FAIL ] OWN IDT SELF TEST",1,break_ok?teal:0xffaaaa);
           if(wh>140)text(m+16,wy+116,gdt_ok&&ist_ok?"[ PASS ] OWN GDT / TSS / EXCEPTION STACK":"[ FAIL ] GDT / TSS / IST",1,gdt_ok&&ist_ok?teal:0xffaaaa);
           if(wh>160)text(m+16,wy+134,vm_ok?"[ PASS ] OWN PAGING / RO / NX / UNMAPPED":"[ FAIL ] PAGE PROTECTION",1,vm_ok?teal:0xffaaaa);
-          if(wh>180)text(m+16,wy+160,"PRESS F2 TO OPEN THE TERMINAL. TYPE HELP.",1,muted);
+          if(wh>180)text(m+16,wy+152,sched_ok?"[ PASS ] TIMER IRQ / ROUND ROBIN TASKS":"[ FAIL ] TIMER / TASK SCHEDULER",1,sched_ok?teal:0xffaaaa);
+          if(wh>208)text(m+16,wy+178,"F2 TERMINAL / F4 LIVE TASK MONITOR",1,muted);
         }
     }else if(view==1){
         int top=y-8, bh=h-top-taskh-14;box(m,top,w-2*m,bh,border);box(m+1,top+1,w-2*m-2,bh-2,0x0b1323);
@@ -201,7 +248,7 @@ static void draw(void){
         for(unsigned i=from;i<line_count;i++)text(m+14,start+(i-from)*spacing,lines[i],scale,muted);
         text(m+14,top+bh-27,">",2,teal);text(m+32,top+bh-27,cmd,2,ink);
         box(m+32+(int)cmdlen*12,top+bh-27,2,15,teal);
-    }else{
+    }else if(view==2){
         box(m,y-4,w-2*m,h-y-taskh-12,panel);text(m+16,y+15,"SYSTEM INFORMATION",2,ink);
         char a[72];copy(a,"PROCESSOR: ",72);append(a,vendor,72);text(m+16,y+55,a,1,teal);
         text(m+16,y+76,cpu_brand,1,muted);
@@ -219,8 +266,8 @@ static void draw(void){
         copy(a,"EXCEPTION STACK RETURNS: ",72);number(n,exceptions_ist_count());append(a,n,72);text(m+16,y+331,a,1,ink);
         copy(a,"STACK GUARD FAULTS: ",72);number(n,v.guard_faults);append(a,n,72);text(m+16,y+356,a,1,teal);
         text(m+16,y+382,"OWN GDT / IDT / TSS / CR3. ALL MAPPINGS SUPERVISOR.",1,teal);
-        text(m+16,y+408,"INTERRUPTS MASKED. USER PROCESSES AND DRIVERS: PLANNED.",1,muted);
-    }
+        text(m+16,y+408,"PIT IRQ0 ACTIVE. OTHER LEGACY IRQS MASKED.",1,muted);
+    }else draw_tasks();
 }
 static int parse_u(const char **s,u64 *n){*n=0;unsigned c=0;while(**s>='0'&&**s<='9'){if(c++>=8)return 0;*n=*n*10+(unsigned)(*(*s)++-'0');}return c!=0;}
 static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)||!*s){logline("USE CALC 12+30");return;}op=*s++;if(!parse_u(&s,&b)||*s){logline("USE CALC 12+30");return;}
@@ -231,7 +278,7 @@ static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)|
 }
 static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
-    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM");}
+    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM / F4 TASKS");}
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
     else if(eq(cmd,"mem"))memory_info();
     else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
@@ -239,6 +286,10 @@ static void execute(void){
     else if(eq(cmd,"vm"))vm_info();
     else if(eq(cmd,"vmtest"))logline(vm_selftest()?"VIRTUAL MEMORY SELF TEST: PASS":"VIRTUAL MEMORY SELF TEST: FAIL");
     else if(eq(cmd,"isttest"))logline(exceptions_ist_test()?"EXCEPTION STACK TEST: PASS":"EXCEPTION STACK TEST: FAIL");
+    else if(eq(cmd,"tasks"))task_info();
+    else if(eq(cmd,"schedtest"))logline(scheduler_selftest()?"SCHEDULER SELF TEST: PASS":"SCHEDULER SELF TEST: FAIL");
+    else if(eq(cmd,"taskpause")){scheduler_workers(0);logline("WORKERS PAUSED");}
+    else if(eq(cmd,"taskresume")){scheduler_workers(1);logline("WORKERS RESUMED");}
     else if(eq(cmd,"gpfaulttest"))exceptions_gp_test();
     else if(eq(cmd,"faulttest"))exceptions_fatal_test();
     else if(eq(cmd,"clear"))line_count=0;
@@ -262,13 +313,13 @@ static const char keys[128]={
 static void scan(u8 k){
     if(k==0xe0){e0=1;return;}if(e0){e0=0;return;}
     if(k==42||k==54){shift_down=1;return;}if(k==170||k==182){shift_down=0;return;}if(k&0x80)return;
-    if(k>=59&&k<=61){view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
-    char c=keys[k];if(shift_down&&c=='=')c='+';if(c)keychar(c);
+    if(k>=59&&k<=62){view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
+    char c=keys[k];if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(shift_down&&c=='=')c='+';if(c)keychar(c);
 }
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.3.1\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.4\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -287,12 +338,17 @@ void kernel_main(const BootInfo *info){
     serial(vm_registers_verify()?"SPARROW: HARDWARE W-X PASS\n":"SPARROW: HARDWARE W-X FAIL\n");
     serial(vm_ok?"SPARROW: VM PROTECTION PASS\n":"SPARROW: VM PROTECTION FAIL\n");
     if(!vm_ok){for(;;)__asm__ volatile("cli; hlt");}
-    logline("SPARROW OS 0.3.1 / NATIVE X86-64");
+    scheduler_init();serial("SPARROW: ENABLING PIT IRQ0\n");scheduler_start();
+    sched_ok=scheduler_selftest();
+    serial(sched_ok?"SPARROW: SCHEDULER PASS\n":"SPARROW: SCHEDULER FAIL\n");
+    if(!sched_ok){for(;;)__asm__ volatile("cli; hlt");}
+    logline("SPARROW OS 0.4 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){
         u8 s=inb(0x64);if((s&1)&&!(s&32))scan(inb(0x60));else if((s&1)&&(s&32))(void)inb(0x60);
         if(inb(0x3fd)&1)keychar((char)inb(0x3f8));
+        if(view==3&&scheduler_stats().ticks-last_tasks_draw>=50)draw_tasks();
         __asm__ volatile("pause");
     }
 }

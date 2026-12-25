@@ -1,0 +1,3 @@
+Sparrow OS 0.3.1: final approved mark 05, version bump; no kernel memory architecture changes.
+PASS: GPT/FAT/EFI, RAW/VDI comparison, host allocator tests, both QEMU configurations (AMD raw and Intel VDI) boot, VM protection, stack guards, IST, terminal, #UD/#GP. Real screenshots in build.
+LIMIT: No physical hardware test or user application compatibility.

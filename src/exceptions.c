@@ -2,6 +2,7 @@
 #include "exceptions.h"
 #include "paging.h"
 #include "gdt.h"
+#include "scheduler.h"
 typedef struct __attribute__((packed)) {
     u16 offset_lo,selector;u8 ist,type;u16 offset_mid;u32 offset_hi,reserved;
 } Gate;
@@ -10,7 +11,7 @@ typedef struct {u64 vector,error,rip,cs,rflags;} ExceptionFrame;
 static Gate idt[256] __attribute__((aligned(16)));
 static volatile u64 break_count,ist_count;
 extern const int isr_offsets[32];
-extern const char isr_base[],isr_unexpected[],isr_ist_test[];
+extern const char isr_base[],isr_unexpected[],isr_ist_test[],timer_irq_entry[],isr_spurious7[],isr_spurious15[];
 static void gate(unsigned i,u64 ptr,u16 cs,unsigned ist){
     idt[i]=(Gate){(u16)ptr,cs,(u8)ist,0x8e,(u16)(ptr>>16),(u32)(ptr>>32),0};
 }
@@ -19,10 +20,14 @@ void exceptions_init(void){
     for(unsigned i=0;i<256;i++)gate(i,(u64)isr_unexpected,cs,0);
     for(unsigned i=0;i<32;i++)gate(i,(u64)isr_base+(long)isr_offsets[i],cs,i==8?1:i==2?2:i==18?3:0);
     gate(128,(u64)isr_ist_test,cs,1);
+    gate(32,(u64)timer_irq_entry,cs,0);
+    gate(39,(u64)isr_spurious7,cs,0);
+    gate(47,(u64)isr_spurious15,cs,0);
     Idtr ptr={sizeof(idt)-1,(u64)idt};
     __asm__ volatile("lidt %0"::"m"(ptr):"memory");
 }
 void exception_dispatch(ExceptionFrame *f){
+    if(f->vector==39||f->vector==47){scheduler_spurious((unsigned)f->vector);return;}
     if(f->vector==3){break_count++;return;}
     if(f->vector==128&&gdt_on_ist1(f)){ist_count++;return;}
     u64 cr2=0;

@@ -1,0 +1,12 @@
+Sparrow OS 0.2 — verified developer preview
+PASS: All 19 checksums of the 0.1 input release matched before copying.
+PASS: GCC freestanding compilation, no warnings. PE32+ x64 EFI import table contains no DLL imports.
+PASS: Synthetic host allocator checks (UBSan): low and framebuffer exclusions, reserved regions, >4 GiB, exhaustion, bad and duplicate frees, coalescing, invalid/overlapping/overflowing maps, ledger capacity.
+NOTE: LeakSanitizer was unavailable in the test sandbox; no LSAN claim. UBSan run completed successfully.
+PASS: GPT/FAT32 headers, GPT CRCs, mirrored FAT and exact EFI payload.
+PASS: Repeated build produced byte-identical EFI and RAW image.
+PASS: RAW/VDI comparison via qemu-img.
+PASS: QEMU 10.0.13 / OVMF, q35, TCG, qemu64 AMD vendor, 256 MB, RAW. Boot self-tests, input, calc=42, mem=53114 pages, memtest, breakpoint return; intentional #UD vector 6/error 0 caught.
+PASS: QEMU 10.0.13 / OVMF, q35, TCG, Nehalem Intel vendor, 512 MB, VDI. Boot self-tests, input, calc=42, mem=119674 pages, memtest, breakpoint return; intentional #GP vector 13/error FFFC caught.
+PASS: Real graphical desktop, terminal, system and panic screenshots captured from both runs.
+LIMIT: No real hardware, VirtualBox, own paging, actual allocated-page writes, IRQ, scheduling, drivers, third-party application execution, or legal certification tested.

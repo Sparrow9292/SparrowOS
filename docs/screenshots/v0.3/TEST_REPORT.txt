@@ -1,0 +1,7 @@
+Sparrow OS 0.3 — developer preview test record
+PASS: Freestanding GCC rebuild, no warnings. Raw GPT/FAT32 payload validated. EFI/RAW repeated build identical; VDI equals raw virtual contents.
+PASS: Host UBSan physical allocator tests: range exclusions, >4GiB, exhaustion, invalid & double free, coalesce, bad maps, allocation ledger.
+PASS: QEMU 10.0.13 / OVMF q35 TCG qemu64 AMD vendor, 256 MB, RAW. Boot and desktop, own CR3 and GDT/TSS/IDT, hardware register verification via QMP; CR0.WP and NX active. Both boot and live VM tests passed: read/write real allocated page, RO, NX, not-present faults, four guards, no live allocations remaining. IST return; calculator 42. Deliberate #UD vector 6/error 0 caught.
+PASS: Same tests on Nehalem Intel vendor, 512 MB, VDI. Deliberate out-of-GDT selector #GP vector 13/error FFF8 caught. Early invalid-LDT selector probe had faulted differently; corrected to GDT selector and repeated both VM runs on final build.
+PASS: Actual screenshots captured from both final runs. New original sparrow symbol rendered by kernel.
+LIMIT: No real hardware, physical write to a disk, other VM hypervisor, #DF/NMI/#MC triggers, actual stack overflow, user-mode transitions, scheduler, device drivers or application compatibility tested.

@@ -1,0 +1,9 @@
+Sparrow OS 0.1, 2026-12-25
+Build: GCC 14.2.0; GNU binutils 2.44
+Image: 69,206,016 bytes, GPT/FAT32, independent EFI x86-64 application
+PASS Two deterministic rebuilds: raw image and EFI identical
+PASS Both GPT CRCs, mirrored FAT and EFI payload validation
+PASS QEMU 10.0.13 / OVMF, q35, 256 MiB: ExitBootServices, desktop, input, calc 42, F3
+PASS QEMU 10.0.13 / OVMF, q35, Intel Nehalem, 512 MiB, VDI: ExitBootServices, desktop, input, calc 42, F3
+PASS qemu-img compare: raw and VDI identical virtual contents
+NOT TESTED: VirtualBox application, physical hardware, SATA/USB/NVMe/GPU/audio/network drivers, external apps, gameplay.

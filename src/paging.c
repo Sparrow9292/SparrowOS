@@ -2,6 +2,7 @@
 #include "paging.h"
 #include "memory.h"
 #include "gdt.h"
+#include "scheduler.h"
 #define P 1ULL
 #define W 2ULL
 #define PWT 8ULL
@@ -103,7 +104,7 @@ int vm_init(const BootInfo *info){
     /* Ensure table storage itself is writable and non-executable in the new map. */
     u64 *pool_entry=leaf((u64)pool,0);
     if(!pool_entry||!(*pool_entry&P)||!(*pool_entry&W)||!(*pool_entry&NX))return 0;
-    for(unsigned i=0;i<4;i++){u64 guard=gdt_guard_address(i);if(!guard||(guard&4095)||!unmap_page(guard))return 0;}
+    for(unsigned i=0;i<4+WORKER_COUNT;i++){u64 guard=i<4?gdt_guard_address(i):scheduler_guard_address(i-4);if(!guard||(guard&4095)||!unmap_page(guard))return 0;}
     /* Drop inherited global translations; enforce supervisor write protection and NX. */
     wrmsr(0xc0000080u,rdmsr(0xc0000080u)|(1ULL<<11));
     __asm__ volatile("mov %%cr0,%0":"=r"(cr0));cr0|=1ULL<<16;
@@ -156,8 +157,8 @@ int vm_selftest(void){
     if(!arm(3,ALIAS,(u64)vm_read_fault,(u64)vm_read_resume,0))ok=0;
     if(!vm_probe_read((void*)ALIAS)||armed||stats.absent_faults!=before+1)ok=0;
     armed=0;
-    for(unsigned i=0;i<4;i++){
-        u64 guard=gdt_guard_address(i);before=stats.guard_faults;
+    for(unsigned i=0;i<4+WORKER_COUNT;i++){
+        u64 guard=i<4?gdt_guard_address(i):scheduler_guard_address(i-4);before=stats.guard_faults;
         if(!arm(4,guard,(u64)vm_read_fault,(u64)vm_read_resume,0))ok=0;
         if(!vm_probe_read((void*)guard)||armed||stats.guard_faults!=before+1)ok=0;
         armed=0;
