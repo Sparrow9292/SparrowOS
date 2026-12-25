@@ -144,3 +144,15 @@
 ## Отдельная демонстрация интерфейса
 Макет 0.2.1 не является ОС.
 [Макет HTML](../../interface/Sparrow_OS_Mockup.html)
+
+### Макет приветствия 0.1 (отдельно от нативного ядра)
+[HTML](../../interface/welcome/SparrowOS_First_Start.html) · [24 проверки](../../interface/welcome/TEST_REPORT.txt)
+- [SparrowOS_Welcome_RU.png](../../interface/welcome/screenshots/SparrowOS_Welcome_RU.png)
+- [SparrowOS_Welcome_EN.png](../../interface/welcome/screenshots/SparrowOS_Welcome_EN.png)
+- [SparrowOS_Language.png](../../interface/welcome/screenshots/SparrowOS_Language.png)
+- [SparrowOS_Region.png](../../interface/welcome/screenshots/SparrowOS_Region.png)
+- [SparrowOS_Profile.png](../../interface/welcome/screenshots/SparrowOS_Profile.png)
+- [SparrowOS_Privacy.png](../../interface/welcome/screenshots/SparrowOS_Privacy.png)
+- [SparrowOS_Review.png](../../interface/welcome/screenshots/SparrowOS_Review.png)
+- [SparrowOS_Complete.png](../../interface/welcome/screenshots/SparrowOS_Complete.png)
+- [SparrowOS_Mobile.png](../../interface/welcome/screenshots/SparrowOS_Mobile.png)

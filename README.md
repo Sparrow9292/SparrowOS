@@ -28,3 +28,8 @@ F1 — основной экран, F2 — терминал, F3 — информ
 [Все снимки и отчёты](docs/screenshots/README.md)
 
 ![Нативное чтение с SATA и Sparrow Dot](docs/screenshots/v0.10/storage-app-intel.png)
+
+## Макет первого запуска (не установщик)
+[Интерактивный HTML](interface/welcome/SparrowOS_First_Start.html) · [24 проверки](interface/welcome/TEST_REPORT.txt)
+
+![Приветствие](interface/welcome/screenshots/SparrowOS_Welcome_RU.png)

@@ -1,0 +1,24 @@
+PASS: Russian dot greeting renders
+PASS: approved original SVG embedded byte-for-byte as text
+PASS: approved bird visible
+PASS: English dot greeting and language
+PASS: keyboard Enter starts wizard
+PASS: language card changes live
+PASS: region screen
+PASS: region presets update timezone and keyboard
+PASS: back/forward preserves independent selection
+PASS: empty profile blocked
+PASS: profile avatar updates
+PASS: profile Enter continues
+PASS: all optional privacy settings disabled by default
+PASS: privacy toggle responds to keyboard Space
+PASS: review accurately shows the selected profile and time zone
+PASS: final greeting
+PASS: restart returns to intro
+PASS: restart resets previous region
+PASS: restart clears profile
+PASS: compact mobile screen stays within viewport
+PASS: 1280x720 desktop has no horizontal overflow
+PASS: reduced motion preference recognized
+PASS: no outbound HTTP(S) page requests
+PASS: no JavaScript runtime exceptions
