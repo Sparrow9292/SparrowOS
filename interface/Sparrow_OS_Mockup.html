@@ -65,6 +65,8 @@ body.light .sidebar{background:#f0f5f7}body.light .tile,body.light .card{backgro
 @media(max-width:1150px){.space-caption{display:none}.space-button{padding:0 8px}#taskbar{gap:9px;padding:0 12px}}
 @media(max-width:680px){#command-panel{top:12px}.space-grid{grid-template-columns:1fr}.privacy-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
+
+.mark{background:#102337;color:#52e3c2;border:1px solid #335968}.mark svg{stroke:none;fill:none}
 </style>
 </head>
 <body>
@@ -73,7 +75,7 @@ body.light .sidebar{background:#f0f5f7}body.light .tile,body.light .card{backgro
  <div id="demo-label"><i class="demo-label-dot"></i> КЛИКАБЕЛЬНЫЙ МАКЕТ • НЕ ОС</div>
  <div class="wall-logo"><span class="mark" data-icon="sparrow"></span><div><strong>SPARROW</strong><small>PERSONAL SYSTEM</small></div></div>
  <div id="desktop-icons"></div>
- <div id="desktop-status"><strong>Своя система. Свои правила.</strong><div class="desktop-version">SPARROW OS · ПРОЕКТ 0.2</div></div>
+ <div id="desktop-status"><strong>Своя система. Свои правила.</strong><div class="desktop-version">SPARROW OS · ПРОЕКТ 0.2.1</div></div>
  <main id="workspace" aria-label="Окна приложений"></main>
  <aside id="start-menu" aria-label="Меню системы"></aside>
  <aside id="control-center" aria-label="Центр управления"></aside>
@@ -89,7 +91,7 @@ body.light .sidebar{background:#f0f5f7}body.light .tile,body.light .card{backgro
 <script>
 "use strict";
 const ICONS={
-sparrow:'<path d="M2 5.2 12.8 9 21.7 2.8 17.1 12.2 21.5 15 13.2 15.9 7 22l1.9-8.5L2 5.2Z"/>',
+sparrow:'<g stroke="none"><path fill="#52e3c2" d="M3 43 26 48 39 27 58 13 78 17 85 33 99 40 84 47 78 65 62 81 43 84 27 72 4 73 16 59Z"/><path fill="#102337" d="M30 54 55 36 70 48 56 65 41 68Z"/><path fill="#8ff8e1" d="M39 27 58 13 78 17 63 31Z"/><circle fill="#102337" cx="75" cy="32" r="3.1"/><path fill="#52e3c2" d="M42 78 39 91 56 91 56 96 33 96 37 78ZM58 77 64 86 76 86 76 91 60 91 53 81Z"/></g>',
 home:'<path d="M3 11 12 3l9 8v9H4v-9"/><path d="M9 20v-6h6v6"/>',
 folder:'<path d="M3 6h7l2 3h9v10H3z"/><path d="M3 9h18"/>',
 file:'<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/>',
@@ -131,7 +133,7 @@ calc:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h.01M
 bell:'<path d="M6 9a6 6 0 0 1 12 0v5l2 3H4l2-3V9ZM10 20h4"/>',
 language:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18"/>',
 };
-const icon=(name,size="")=>`<svg viewBox="0 0 24 24" class="${size}" aria-hidden="true">${ICONS[name]||ICONS.info}</svg>`;
+const icon=(name,size="")=>`<svg viewBox="${name==="sparrow"?"0 0 104 104":"0 0 24 24"}" class="${size}" aria-hidden="true">${ICONS[name]||ICONS.info}</svg>`;
 const E=(v)=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function fillIcons(root=document){root.querySelectorAll("[data-icon]").forEach(el=>{el.innerHTML=icon(el.dataset.icon)})}
 const APPS={
@@ -160,7 +162,7 @@ function resizeWin(id,handle){handle.addEventListener("pointerdown",e=>{const w=
 function updateDock(){document.querySelectorAll(".dock-button").forEach(b=>{const id=b.dataset.app;b.classList.toggle("running",wins.has(id));b.classList.toggle("active",current===id)})}
 function dockClick(id){if(wins.has(id)&&!wins.get(id).el.classList.contains("minimized")&&current===id)minWin(id);else openApp(id)}
 function quickTile(app,sub,col){const a=APPS[app];return `<button class="tile quick-tile" data-open="${app}">${badge(a.icon,col||a.color)}<div class="copy"><h3>${a.name}</h3><p>${sub}</p></div><span class="arrow">${icon("arrow")}</span></button>`}
-function welcome(){return `<div class="welcome-content"><div class="welcome-hero"><div class="eyebrow">● Новый взгляд на персональную ОС</div><h1>Твоё пространство.<br>Твои решения.</h1><p>Независимая настольная среда с единым доступом к данным, настройкам, приложениям и играм.</p><span class="chip green">Интерактивный макет 0.2</span></div><div class="row"><h3>С чего начнём?</h3><span class="muted small">Открой окно и попробуй интерфейс</span></div><div class="grid-2">${quickTile("files","Папки и файлы")}${quickTile("settings","Устройства и система")}${quickTile("store","Единый каталог")}${quickTile("games","Игровая библиотека")}</div><div class="row"><span class="small muted">Концепт интерфейса. Все данные и действия демонстрационные.</span><button class="ghost small" data-open="about">Подробнее ${icon("arrow")}</button></div></div>`}
+function welcome(){return `<div class="welcome-content"><div class="welcome-hero"><div class="eyebrow">● Новый взгляд на персональную ОС</div><h1>Твоё пространство.<br>Твои решения.</h1><p>Независимая настольная среда с единым доступом к данным, настройкам, приложениям и играм.</p><span class="chip green">Интерактивный макет 0.2.1</span></div><div class="row"><h3>С чего начнём?</h3><span class="muted small">Открой окно и попробуй интерфейс</span></div><div class="grid-2">${quickTile("files","Папки и файлы")}${quickTile("settings","Устройства и система")}${quickTile("store","Единый каталог")}${quickTile("games","Игровая библиотека")}</div><div class="row"><span class="small muted">Концепт интерфейса. Все данные и действия демонстрационные.</span><button class="ghost small" data-open="about">Подробнее ${icon("arrow")}</button></div></div>`}
 const sections=[["Система","cpu"],["Экран","monitor"],["Устройства","plug"],["Сеть","wifi"],["Конфиденциальность","shield"],["Совместимость","apps"],["Персонализация","sun"]];
 function sideBtn(label,i,active,attr){return `<button class="side-btn ${active?"current":""}" ${attr}="${E(label)}">${icon(i)}<span>${E(label)}</span></button>`}
 function switchRow(key,name,desc){return `<div class="setting-row"><div><h3>${name}</h3><p>${desc}</p></div><button class="switch" role="switch" aria-label="${name}" aria-checked="${prefs[key]}" data-pref="${key}"></button></div>`}

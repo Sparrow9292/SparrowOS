@@ -1,3 +1,4 @@
+PASS: approved sparrow mark visible
 PASS: initial desktop
 PASS: spaces panel opens by click
 PASS: space 2 hides space 1
