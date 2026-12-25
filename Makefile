@@ -1,0 +1,19 @@
+CC = gcc
+LD = ld
+BUILD = build
+FLAGS = -m64 -mno-red-zone -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-ident -fpie -fno-strict-aliasing -fno-builtin -mno-mmx -mno-sse -mno-sse2 -O2 -Wall -Wextra
+OBJS = $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/entry.o
+.PHONY: all clean
+all: $(BUILD)/SparrowOS-0.1.img
+$(BUILD):
+	mkdir -p $@
+$(BUILD)/%.o: src/%.c src/boot.h src/font.h | $(BUILD)
+	$(CC) $(FLAGS) -c $< -o $@
+$(BUILD)/entry.o: src/entry.S | $(BUILD)
+	$(CC) $(FLAGS) -c $< -o $@
+$(BUILD)/BOOTX64.EFI: $(OBJS)
+	$(LD) -mi386pep --subsystem 10 --entry efi_main --image-base 0x100000 --enable-reloc-section --no-insert-timestamp --strip-all -o $@ $^
+$(BUILD)/SparrowOS-0.1.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py
+	python3 tools/make_disk.py $< $@
+clean:
+	rm -f $(OBJS) $(BUILD)/BOOTX64.EFI $(BUILD)/SparrowOS-0.1.img

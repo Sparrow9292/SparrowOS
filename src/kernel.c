@@ -1,0 +1,171 @@
+/* Sparrow OS kernel, initial original implementation (no linked runtime). */
+#include "boot.h"
+#include "font.h"
+
+static BootInfo hw;
+static unsigned view=0, shift_down=0, e0=0;
+static char vendor[13], cpu_brand[49];
+static char cmd[80]; static unsigned cmdlen;
+#define LINES 10
+#define LINE_CAP 72
+static char lines[LINES][LINE_CAP]; static unsigned line_count;
+static const u32 ink=0xe7f0ff, muted=0x9caec8, teal=0x52e3c2, deep=0x0b1325, panel=0x192940, border=0x354966;
+static inline void outb(u16 p,u8 v){__asm__ volatile("outb %0,%1"::"a"(v),"Nd"(p));}
+static inline u8 inb(u16 p){u8 v;__asm__ volatile("inb %1,%0":"=a"(v):"Nd"(p));return v;}
+static void serial_init(void){outb(0x3f9,0);outb(0x3fb,0x80);outb(0x3f8,1);outb(0x3f9,0);outb(0x3fb,3);outb(0x3fa,0xc7);outb(0x3fc,3);}
+static void uart(char c){for(unsigned n=0;n<100000;n++)if(inb(0x3fd)&0x20){outb(0x3f8,(u8)c);return;}}
+static void serial(const char*s){while(*s){if(*s=='\n')uart('\r');uart(*s++);}}
+static void copy(char*d,const char*s,unsigned cap){unsigned i=0;if(!cap)return;for(;i+1<cap&&s[i];i++)d[i]=s[i];d[i]=0;}
+static int eq(const char*a,const char*b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
+static void number(char*out,u64 n){char tmp[24];unsigned i=0;do{tmp[i++]=(char)('0'+n%10);n/=10;}while(n);unsigned j=0;while(i)out[j++]=tmp[--i];out[j]=0;}
+static void append(char*d,const char*s,unsigned cap){unsigned n=0;while(n<cap&&d[n])n++;if(n<cap)copy(d+n,s,cap-n);}
+static u32 component(u8 v,u32 mask){if(!mask)return 0;unsigned sh=0;while((mask&1)==0){sh++;mask>>=1;}return ((u32)((u64)v*mask/255)<<sh);}
+static u32 color(u32 c){
+    u8 r=c>>16,g=c>>8,b=c;
+    if(hw.pixel_format==0)return (u32)r|((u32)g<<8)|((u32)b<<16);
+    if(hw.pixel_format==1)return (u32)b|((u32)g<<8)|((u32)r<<16);
+    return component(r,hw.masks.red)|component(g,hw.masks.green)|component(b,hw.masks.blue);
+}
+static void box(int x,int y,int w,int h,u32 rgb){
+    if(!hw.frame||w<=0||h<=0)return;
+    if(x<0){w+=x;x=0;}if(y<0){h+=y;y=0;}
+    if(x>=(int)hw.width||y>=(int)hw.height)return;
+    if(x+w>(int)hw.width)w=hw.width-x;
+    if(y+h>(int)hw.height)h=hw.height-y;
+    if(w<=0||h<=0)return;
+    volatile u32 *fb=(volatile u32*)hw.frame;u32 px=color(rgb);
+    for(int j=0;j<h;j++){volatile u32 *row=fb+(u64)(y+j)*hw.pitch+x;for(int i=0;i<w;i++)row[i]=px;}
+}
+static const u8* glyph(char c){
+    if(c>='a'&&c<='z')c-=32;
+    for(unsigned i=0;i<sizeof(glyphs)/sizeof(glyphs[0]);i++)if(glyphs[i].letter==c)return glyphs[i].rows;
+    return glyphs[sizeof(glyphs)/sizeof(glyphs[0])-1].rows;
+}
+static void text(int x,int y,const char*s,unsigned scale,u32 rgb){
+    for(;*s;s++,x+=6*scale){
+        const u8*r=glyph(*s);
+        for(unsigned j=0;j<7;j++)for(unsigned i=0;i<5;i++)if(r[j]&(16>>i))box(x+i*scale,y+j*scale,scale,scale,rgb);
+    }
+}
+static void card(int x,int y,int w,int h,const char*title,const char*value,const char*sub){
+    box(x,y,w,h,border);box(x+1,y+1,w-2,h-2,panel);
+    text(x+12,y+12,title,1,muted);text(x+12,y+32,value,2,ink);text(x+12,y+54,sub,1,teal);
+}
+static void cpu_detect(void){
+    u32 a,b,c,d;__asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"0"(0u));
+    u32 words[3]={b,d,c};
+    for(unsigned i=0;i<3;i++)for(unsigned j=0;j<4;j++)vendor[i*4+j]=(char)(words[i]>>(j*8));
+    vendor[12]=0;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"0"(0x80000000u));
+    if(a>=0x80000004u)for(unsigned i=0;i<3;i++){
+        __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"0"(0x80000002u+i));
+        u32 v[4]={a,b,c,d};for(unsigned k=0;k<4;k++)for(unsigned j=0;j<4;j++)cpu_brand[i*16+k*4+j]=(char)(v[k]>>(j*8));
+    }
+    cpu_brand[48]=0;
+}
+static void logline(const char*s){
+    if(line_count==LINES){for(unsigned j=1;j<LINES;j++)copy(lines[j-1],lines[j],LINE_CAP);line_count--;}
+    copy(lines[line_count++],s,LINE_CAP);serial(s);serial("\n");
+}
+static void draw(void){
+    if(!hw.frame)return;
+    int w=hw.width,h=hw.height,small=w<800;
+    int m=small?16:32, y=small?78:94;
+    box(0,0,w,h,deep);
+    /* Handmade desktop wallpaper: layered geometric light, not an external image. */
+    for(int i=0;i<h;i+=4){unsigned t=(unsigned)(i*42/(h?h:1));box(0,i,w,4,((12+t/3)<<16)|((20+t/2)<<8)|(38+t));}
+    box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
+    box(m,13,22,22,teal);box(m+4,17,14,14,deep);box(m+10,9,6,30,teal);
+    text(m+36,17,"SPARROW OS",2,ink);
+    text(w-182,20,"KERNEL 0.1  /  UEFI",1,muted);
+    int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
+    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM"};
+    for(unsigned i=0;i<3;i++){int tx=m+(int)i*(small?126:154);box(tx,h-33,small?118:144,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
+    text(w-132,h-25,"LOCAL CORE",1,teal);
+    if(view==0){
+        text(m,y,"INDEPENDENT CORE",small?2:3,ink);
+        text(m,y+33,"ORIGINAL KERNEL / NO HOST OS",1,teal);
+        text(m,y+55,"UEFI SERVICES EXITED. FRAMEBUFFER IS OWNED BY THE KERNEL.",1,muted);
+        int gap=14,gapw=w-2*m;int cw=(gapw-2*gap)/3;
+        char mem[24],gfx[32],tmp[24];number(mem,hw.ram_bytes/(1024*1024));append(mem," MB",sizeof(mem));
+        number(gfx,hw.width);append(gfx," X ",sizeof(gfx));number(tmp,hw.height);append(gfx,tmp,sizeof(gfx));
+        card(m,y+86,cw,84,"CPU",vendor,"X86-64");
+        card(m+cw+gap,y+86,cw,84,"RAM DETECTED",mem,"UEFI MEMORY MAP");
+        card(m+2*(cw+gap),y+86,cw,84,"DISPLAY",gfx,"DIRECT FRAMEBUFFER");
+        int wy=y+186, wh=h-wy-taskh-16;
+        if(wh>80){box(m,wy,w-2*m,wh,border);box(m+1,wy+1,w-2*m-2,wh-2,panel);
+          text(m+16,wy+15,"BOOT CHECK",2,ink);
+          text(m+16,wy+44,"[ PASS ]  ORIGINAL BOOT ENTRY",1,teal);
+          text(m+16,wy+62,"[ PASS ]  EXIT BOOT SERVICES",1,teal);
+          if(wh>100)text(m+16,wy+80,"[ READY ] TERMINAL AND KEY INPUT",1,teal);
+          if(wh>132)text(m+16,wy+110,"PRESS F2 TO OPEN THE TERMINAL. TYPE HELP.",1,muted);
+        }
+    }else if(view==1){
+        int top=y-8, bh=h-top-taskh-14;box(m,top,w-2*m,bh,border);box(m+1,top+1,w-2*m-2,bh-2,0x0b1323);
+        box(m+1,top+1,w-2*m-2,30,panel);text(m+14,top+10,"SPARROW TERMINAL",1,ink);
+        int spacing=small?22:26, scale=w<800?1:2, start=top+44;
+        unsigned limit=(bh-78)/spacing;if(limit>LINES)limit=LINES;
+        unsigned from=line_count>limit?line_count-limit:0;
+        for(unsigned i=from;i<line_count;i++)text(m+14,start+(i-from)*spacing,lines[i],scale,muted);
+        text(m+14,top+bh-27,">",2,teal);text(m+32,top+bh-27,cmd,2,ink);
+        box(m+32+(int)cmdlen*12,top+bh-27,2,15,teal);
+    }else{
+        box(m,y-4,w-2*m,h-y-taskh-12,panel);text(m+16,y+15,"SYSTEM INFORMATION",2,ink);
+        char a[72];copy(a,"PROCESSOR: ",72);append(a,vendor,72);text(m+16,y+55,a,1,teal);
+        text(m+16,y+76,cpu_brand,1,muted);
+        copy(a,"MEMORY MAP ENTRIES: ",72);char n[24];number(n,hw.map_entries);append(a,n,72);text(m+16,y+100,a,1,ink);
+        copy(a,"CONVENTIONAL RAM: ",72);number(n,hw.conventional_bytes/(1024*1024));append(a,n,72);append(a," MB",72);text(m+16,y+125,a,1,ink);
+        text(m+16,y+156,"KERNEL: NATIVE X86-64 / ORIGINAL UEFI HANDOFF",1,ink);
+        text(m+16,y+182,"INPUT: LEGACY PS/2 AND SERIAL; NO USB DRIVER YET.",1,muted);
+        text(m+16,y+208,"FILESYSTEM, NETWORK, AUDIO AND APP ABIS: PLANNED.",1,muted);
+        text(m+16,y+234,"NO THIRD-PARTY OPERATING SYSTEM CODE INCLUDED.",1,teal);
+    }
+}
+static int parse_u(const char **s,u64 *n){*n=0;unsigned c=0;while(**s>='0'&&**s<='9'){if(c++>=8)return 0;*n=*n*10+(unsigned)(*(*s)++-'0');}return c!=0;}
+static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)||!*s){logline("USE CALC 12+30");return;}op=*s++;if(!parse_u(&s,&b)||*s){logline("USE CALC 12+30");return;}
+    copy(out,"RESULT: ",72);
+    if(op=='+')number(n,a+b);else if(op=='-'){if(a<b){append(out,"-",72);number(n,b-a);}else number(n,a-b);}
+    else if(op=='*')number(n,a*b);else if(op=='/'&&b)number(n,a/b);else{logline("BAD OPERATOR OR DIVIDE BY ZERO");return;}
+    append(out,n,72);logline(out);
+}
+static void execute(void){
+    char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
+    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM");}
+    else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
+    else if(eq(cmd,"clear"))line_count=0;
+    else if(eq(cmd,"desktop"))view=0;
+    else if(eq(cmd,"system"))view=2;
+    else if(cmd[0]=='c'&&cmd[1]=='a'&&cmd[2]=='l'&&cmd[3]=='c'&&cmd[4]==' ')calc(cmd+5);
+    else if(cmd[0])logline("UNKNOWN COMMAND. TYPE HELP.");
+    cmdlen=0;cmd[0]=0;
+}
+static void keychar(char c){
+    if(c=='\r'||c=='\n'){if(view!=1)view=1;execute();draw();return;}
+    if(c==8||c==127){if(cmdlen)cmd[--cmdlen]=0;draw();return;}
+    if(c>=32&&c<=126){if(view!=1)view=1;if(cmdlen<56){if(c>='A'&&c<='Z')c+=32;cmd[cmdlen++]=c;cmd[cmdlen]=0;}draw();}
+}
+static const char keys[128]={
+ [2]='1',[3]='2',[4]='3',[5]='4',[6]='5',[7]='6',[8]='7',[9]='8',[10]='9',[11]='0',[12]='-',[13]='=',[14]=8,
+ [16]='q',[17]='w',[18]='e',[19]='r',[20]='t',[21]='y',[22]='u',[23]='i',[24]='o',[25]='p',[28]='\n',
+ [30]='a',[31]='s',[32]='d',[33]='f',[34]='g',[35]='h',[36]='j',[37]='k',[38]='l',[44]='z',[45]='x',[46]='c',
+ [47]='v',[48]='b',[49]='n',[50]='m',[51]=',',[52]='.',[53]='/',[57]=' ',[55]='*',[74]='-',[78]='+'
+};
+static void scan(u8 k){
+    if(k==0xe0){e0=1;return;}if(e0){e0=0;return;}
+    if(k==42||k==54){shift_down=1;return;}if(k==170||k==182){shift_down=0;return;}if(k&0x80)return;
+    if(k>=59&&k<=61){view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
+    char c=keys[k];if(shift_down&&c=='=')c='+';if(c)keychar(c);
+}
+void kernel_main(const BootInfo *info){
+    hw=*info;serial_init();cpu_detect();
+    serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.1\n");
+    logline("SPARROW OS 0.1 / NATIVE X86-64");
+    logline("BOOT SERVICES EXITED; TYPE HELP.");
+    draw();serial("SPARROW: DESKTOP READY\n");
+    for(;;){
+        u8 s=inb(0x64);if((s&1)&&!(s&32))scan(inb(0x60));else if((s&1)&&(s&32))(void)inb(0x60);
+        if(inb(0x3fd)&1)keychar((char)inb(0x3f8));
+        __asm__ volatile("pause");
+    }
+}

@@ -1,0 +1,8 @@
+build/
+*.img
+*.vdi
+*.zip
+__pycache__/
+*.o
+.env
+*.log
