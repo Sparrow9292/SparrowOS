@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.3.vdi' if disk_format=='vdi' else 'SparrowOS-0.3.img')
+disk=r/'build'/('SparrowOS-0.3.1.vdi' if disk_format=='vdi' else 'SparrowOS-0.3.1.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'

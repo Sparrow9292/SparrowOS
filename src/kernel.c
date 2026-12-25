@@ -43,8 +43,8 @@ static void box(int x,int y,int w,int h,u32 rgb){
 }
 typedef struct {int x,y;} LogoPoint;
 static void polygon(int x,int y,const LogoPoint *v,unsigned count,u32 rgb){
-    for(int py=0;py<32;py++)for(int px=0;px<32;px++){
-        int inside=0;
+    for(int sy=0;sy<32;sy++)for(int sx=0;sx<32;sx++){
+        int px=(sx*104+52)/32,py=(sy*104+52)/32,inside=0;
         for(unsigned i=0,j=count-1;i<count;j=i++){
             int ay=v[i].y,by=v[j].y,ax=v[i].x,bx=v[j].x;
             if((ay>py)!=(by>py)){
@@ -52,17 +52,20 @@ static void polygon(int x,int y,const LogoPoint *v,unsigned count,u32 rgb){
                 if((by>ay&&lhs<rhs)||(by<ay&&lhs>rhs))inside=!inside;
             }
         }
-        if(inside)box(x+px,y+py,1,1,rgb);
+        if(inside)box(x+sx,y+sy,1,1,rgb);
     }
 }
 static void sparrow_logo(int x,int y){
-    static const LogoPoint body[]={{1,12},{11,15},{15,10},{19,6},{25,6},{28,9},{28,12},{32,14},{27,16},{25,22},{21,25},{14,24},{11,21},{3,19},{8,17}};
-    static const LogoPoint wing[]={{10,17},{18,13},{22,15},{19,19},{14,20}};
-    static const LogoPoint foot1[]={{15,23},{17,28},{20,28},{20,29},{15,29},{13,23}};
-    static const LogoPoint foot2[]={{20,23},{22,26},{25,26},{25,27},{21,27},{18,24}};
+    static const LogoPoint body[]={{3,43},{26,48},{39,27},{58,13},{78,17},{85,33},{99,40},{84,47},{78,65},{62,81},{43,84},{27,72},{4,73},{16,59}};
+    static const LogoPoint wing[]={{30,54},{55,36},{70,48},{56,65},{41,68}};
+    static const LogoPoint facet[]={{39,27},{58,13},{78,17},{63,31}};
+    static const LogoPoint foot1[]={{42,78},{39,91},{56,91},{56,96},{33,96},{37,78}};
+    static const LogoPoint foot2[]={{58,77},{64,86},{76,86},{76,91},{60,91},{53,81}};
     polygon(x,y,body,sizeof(body)/sizeof(body[0]),teal);
-    polygon(x,y,wing,sizeof(wing)/sizeof(wing[0]),0x0c182b);
-    box(x+24,y+9,2,2,0x0c182b);
+    polygon(x,y,wing,sizeof(wing)/sizeof(wing[0]),0x102337);
+    polygon(x,y,facet,sizeof(facet)/sizeof(facet[0]),0x8ff8e1);
+    /* Eye stays readable when the approved vector is rasterised at 32 pixels. */
+    box(x+23,y+9,2,2,0x102337);
     polygon(x,y,foot1,sizeof(foot1)/sizeof(foot1[0]),teal);
     polygon(x,y,foot2,sizeof(foot2)/sizeof(foot2[0]),teal);
 }
@@ -163,7 +166,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.3  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.3.1  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM"};
     for(unsigned i=0;i<3;i++){int tx=m+(int)i*(small?126:154);box(tx,h-33,small?118:144,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -265,7 +268,7 @@ static void scan(u8 k){
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.3\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.3.1\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -284,7 +287,7 @@ void kernel_main(const BootInfo *info){
     serial(vm_registers_verify()?"SPARROW: HARDWARE W-X PASS\n":"SPARROW: HARDWARE W-X FAIL\n");
     serial(vm_ok?"SPARROW: VM PROTECTION PASS\n":"SPARROW: VM PROTECTION FAIL\n");
     if(!vm_ok){for(;;)__asm__ volatile("cli; hlt");}
-    logline("SPARROW OS 0.3 / NATIVE X86-64");
+    logline("SPARROW OS 0.3.1 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){
