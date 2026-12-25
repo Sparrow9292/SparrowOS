@@ -8,6 +8,7 @@ typedef unsigned long usize;
 typedef struct { u32 red,green,blue,reserved; } ColorMasks;
 typedef struct {
     u64 frame, frame_bytes, ram_bytes, conventional_bytes;
+    u64 image_base,image_bytes;
     u32 width, height, pitch, pixel_format;
     ColorMasks masks;
     u32 map_entries;

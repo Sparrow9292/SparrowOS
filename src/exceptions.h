@@ -3,6 +3,8 @@
 #include "boot.h"
 void exceptions_init(void);
 void exceptions_break_test(void);
+int exceptions_ist_test(void);
+u64 exceptions_ist_count(void);
 u64 exceptions_break_count(void);
 void exceptions_gp_test(void) __attribute__((noreturn));
 void exceptions_fatal_test(void) __attribute__((noreturn));

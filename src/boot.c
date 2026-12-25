@@ -26,11 +26,18 @@ typedef struct {
     usize framebuffer_size;
 } GraphicsMode;
 typedef struct { void *query,*set,*blt; GraphicsMode *mode; } Graphics;
+typedef struct {
+    u32 revision;void *parent,*system_table,*device,*file_path,*reserved;
+    u32 options_size;void *options,*image_base;u64 image_size;
+    u32 code_type,data_type;void *unload;
+} LoadedImage;
+typedef Status (EFI_ABI *HandleProtocol)(void*,const Guid*,void**);
 typedef Status (EFI_ABI *LocateProtocol)(const Guid*,void*,void**);
 typedef Status (EFI_ABI *MemoryMap)(usize*,void*,usize*,usize*,u32*);
 typedef Status (EFI_ABI *ExitBoot)(void*,usize);
 typedef Status (EFI_ABI *Watchdog)(usize,u64,usize,u16*);
 typedef Status (EFI_ABI *PrintString)(void*,const u16*);
+static const Guid loaded_guid = {0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0x00,0xa0,0xc9,0x69,0x72,0x3b}};
 static const Guid graphics_guid = {0x9042a9de,0x23dc,0x4a38,{0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a}};
 static u8 map_buffer[256*1024] __attribute__((aligned(16)));
 static BootInfo handoff;
@@ -46,6 +53,11 @@ static void diag(SystemTable *st) {
 EFI_ABI Status efi_main(void *image,SystemTable *st) {
     if(!st || !st->boot) return 1;
     BootServices *bs=st->boot;
+    LoadedImage *li=0;
+    if(((HandleProtocol)bs->fn[16])(image,&loaded_guid,(void**)&li)||!li||!li->image_base||!li->image_size){
+        diag(st);return 1;
+    }
+    handoff.image_base=(u64)li->image_base;handoff.image_bytes=li->image_size;
     Graphics *g=0;
     (void)((Watchdog)bs->fn[29])(0,0,0,0);
     if(((LocateProtocol)bs->fn[37])(&graphics_guid,0,(void**)&g)==0 && g && g->mode && g->mode->info) {

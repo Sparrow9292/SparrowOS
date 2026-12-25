@@ -1,0 +1,16 @@
+PASS: initial desktop
+PASS: spaces panel opens by click
+PASS: space 2 hides space 1
+PASS: new window in space 2
+PASS: move window to space 3
+PASS: recover moved window
+PASS: snap left
+PASS: snap right
+PASS: restore original size
+PASS: save and restore workspace layout
+PASS: unified search opens
+PASS: search calculator
+PASS: search settings
+PASS: permissions default denied
+PASS: per-app simulated permissions
+PASS: mobile compatibility removed

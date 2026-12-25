@@ -1,0 +1,169 @@
+/* Sparrow OS original four-level 4 KiB page tables. No imported memory runtime. */
+#include "paging.h"
+#include "memory.h"
+#include "gdt.h"
+#define P 1ULL
+#define W 2ULL
+#define PWT 8ULL
+#define PCD 16ULL
+#define NX (1ULL<<63)
+#define ADDR 0x000ffffffffff000ULL
+#define MAX_TABLES 192u
+#define ALIAS 0x0000400000000000ULL
+#define S_WRITABLE 0x80000000u
+#define S_EXEC 0x20000000u
+static u64 pool[MAX_TABLES][512] __attribute__((aligned(4096)));
+static u64 (*root)[512];
+static unsigned used;
+static u64 mapped;
+static int active;
+static volatile unsigned armed;
+static volatile u64 expected_addr,expected_rip,recover_rip,expected_error;
+static VmStats stats;
+extern int vm_probe_write(void*),vm_probe_read(void*),vm_probe_nx(void*);
+extern char vm_write_fault[],vm_write_resume[],vm_read_fault[],vm_read_resume[],vm_nx_resume[];
+static u16 rd16(const u8*p){return (u16)(p[0]|((u16)p[1]<<8));}
+static u32 rd32(const u8*p){return (u32)p[0]|((u32)p[1]<<8)|((u32)p[2]<<16)|((u32)p[3]<<24);}
+static u64 round_page(u64 n){return (n+4095)&~4095ULL;}
+static int lower_canonical(u64 n){return n<0x0000800000000000ULL;}
+static u64 *new_table(void){
+    if(used==MAX_TABLES||((u64)pool&4095))return 0;
+    u64 *t=pool[used++];for(unsigned i=0;i<512;i++)t[i]=0;return t;
+}
+static u64 *leaf(u64 va,int create){
+    if(!root||!lower_canonical(va))return 0;
+    u64 *t=*root;
+    for(int shift=39;shift>=21;shift-=9){
+        unsigned i=(va>>shift)&511;
+        if(!(t[i]&P)){
+            if(!create)return 0;
+            u64 *next=new_table();if(!next)return 0;
+            t[i]=(u64)next|P|W; /* supervisor-only at every level */
+        }
+        t=(u64*)(t[i]&ADDR);
+    }
+    return &t[(va>>12)&511];
+}
+static void flush(u64 va){if(active)__asm__ volatile("invlpg (%0)"::"r"(va):"memory");}
+static int map_page(u64 va,u64 pa,u64 flags){
+    if((va&4095)||!lower_canonical(va)||(pa&~ADDR))return 0;
+    u64 *e=leaf(va,1);
+    if(!e||(*e&P)||((flags&W)&&!(flags&NX)))return 0; /* W^X */
+    *e=pa|flags|P;mapped++;flush(va);return 1;
+}
+static int protect_page(u64 va,u64 flags){
+    u64 *e=leaf(va,0);
+    if(!e||!(*e&P)||((flags&W)&&!(flags&NX)))return 0;
+    *e=(*e&ADDR)|flags|P;flush(va);return 1;
+}
+static int unmap_page(u64 va){
+    u64 *e=leaf(va,0);if(!e||!(*e&P))return 0;
+    *e=0;mapped--;flush(va);return 1;
+}
+static int map_range(u64 base,u64 length,u64 flags){
+    if(!length||(base&4095)||length>~0ULL-4095||base>~0ULL-round_page(length)||!lower_canonical(base+round_page(length)-1))return 0;
+    for(u64 off=0;off<round_page(length);off+=4096)if(!map_page(base+off,base+off,flags))return 0;
+    return 1;
+}
+static int map_image(u64 base,u64 size){
+    if(!base||(base&4095)||size<4096||size>64ULL*1024*1024||base>~0ULL-size)return 0;
+    const u8 *b=(const u8*)base;
+    if(rd16(b)!=0x5a4d)return 0;
+    u32 pe=rd32(b+0x3c);if(pe>size-24||rd32(b+pe)!=0x00004550||rd16(b+pe+4)!=0x8664)return 0;
+    u16 sections=rd16(b+pe+6),opts=rd16(b+pe+20);
+    u64 op=(u64)pe+24,st=op+opts;
+    if(!sections||sections>96||opts<112||st+(u64)sections*40>size||rd16(b+op)!=0x20b)return 0;
+    u32 section_align=rd32(b+op+32),image_size=rd32(b+op+56),headers=rd32(b+op+60);
+    if(section_align!=4096||image_size>size||!headers||headers>image_size||!map_range(base,headers,NX))return 0;
+    for(unsigned i=0;i<sections;i++){
+        const u8 *s=b+st+i*40;
+        u64 len=rd32(s+8),raw=rd32(s+16),va=rd32(s+12);u32 ch=rd32(s+36);
+        if(raw>len)len=raw;
+        if(!len)continue;
+        if((va&4095)||va>=image_size||round_page(len)>image_size-va)return 0;
+        u64 flags=(ch&S_WRITABLE?W:0)|(ch&S_EXEC?0:NX);
+        if(!map_range(base+va,len,flags))return 0;
+    }
+    return 1;
+}
+static void cpuid(u32 leaf,u32*a,u32*b,u32*c,u32*d){__asm__ volatile("cpuid":"=a"(*a),"=b"(*b),"=c"(*c),"=d"(*d):"0"(leaf),"2"(0));}
+static u64 rdmsr(u32 id){u32 a,d;__asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(id));return ((u64)d<<32)|a;}
+static void wrmsr(u32 id,u64 v){__asm__ volatile("wrmsr"::"c"(id),"a"((u32)v),"d"((u32)(v>>32)):"memory");}
+int vm_init(const BootInfo *info){
+    u32 a,b,c,d;u64 cr0,cr4;
+    cpuid(0x80000000u,&a,&b,&c,&d);if(a<0x80000001u)return 0;
+    cpuid(0x80000001u,&a,&b,&c,&d);if(!(d&(1u<<20)))return 0; /* NX required */
+    __asm__ volatile("mov %%cr4,%0":"=r"(cr4));if(cr4&(1ULL<<12))return 0; /* no five-level paging yet */
+    used=0;mapped=0;active=0;root=(u64(*)[512])new_table();
+    if(!root||!map_image(info->image_base,info->image_bytes))return 0;
+    if(info->frame){
+        u64 base=info->frame&~4095ULL,len=(u64)info->pitch*info->height*4+(info->frame&4095);
+        if(!map_range(base,len,W|NX|PCD|PWT))return 0;
+    }
+    /* Ensure table storage itself is writable and non-executable in the new map. */
+    u64 *pool_entry=leaf((u64)pool,0);
+    if(!pool_entry||!(*pool_entry&P)||!(*pool_entry&W)||!(*pool_entry&NX))return 0;
+    for(unsigned i=0;i<4;i++){u64 guard=gdt_guard_address(i);if(!guard||(guard&4095)||!unmap_page(guard))return 0;}
+    /* Drop inherited global translations; enforce supervisor write protection and NX. */
+    wrmsr(0xc0000080u,rdmsr(0xc0000080u)|(1ULL<<11));
+    __asm__ volatile("mov %%cr0,%0":"=r"(cr0));cr0|=1ULL<<16;
+    __asm__ volatile("mov %0,%%cr0"::"r"(cr0):"memory");
+    cr4&=~(1ULL<<7);__asm__ volatile("mov %0,%%cr4"::"r"(cr4):"memory");
+    __asm__ volatile("mov %0,%%cr3"::"r"((u64)root):"memory");active=1;
+    return 1;
+}
+static int arm(unsigned kind,u64 addr,u64 rip,u64 resume,u64 error){
+    if(armed)return 0;
+    expected_addr=addr;expected_rip=rip;recover_rip=resume;expected_error=error;armed=kind;return 1;
+}
+int vm_handle_fault(u64 *rip,u64 error,u64 addr){
+    if(!armed||addr!=expected_addr||*rip!=expected_rip||error!=expected_error)return 0;
+    if(armed==1)stats.ro_faults++;else if(armed==2)stats.nx_faults++;else if(armed==3)stats.absent_faults++;else if(armed==4)stats.guard_faults++;else return 0;
+    *rip=recover_rip;armed=0;return 1;
+}
+int vm_registers_verify(void){
+    if(!active)return 0;
+    u64 cr0,cr3;__asm__ volatile("mov %%cr0,%0; mov %%cr3,%1":"=r"(cr0),"=r"(cr3));
+    u64*code=leaf((u64)vm_init,0),*data=leaf((u64)pool,0);
+    return (cr0&(1ULL<<16))&&(cr3&ADDR)==(u64)root&&(rdmsr(0xc0000080u)&(1ULL<<11))&&
+        code&&(*code&P)&&!(*code&(W|NX|4))&&data&&(*data&P)&&(*data&W)&&(*data&NX)&&!(*data&4);
+}
+int vm_selftest(void){
+    if(!active||!vm_registers_verify())return 0;
+    u64 pa=phys_alloc(1);if(!pa)return 0;
+    if(!map_page(ALIAS,pa,W|NX)){phys_free(pa,1);return 0;}
+    volatile u8 *v=(volatile u8*)ALIAS;
+    /* Real allocated page accessed through our virtual mapping, and sanitised before release. */
+    for(unsigned i=0;i<4096;i++)v[i]=(u8)(i^0x5a);
+    int ok=1;
+    for(unsigned i=0;i<4096;i++)if(v[i]!=(u8)(i^0x5a))ok=0;
+    v[0]=0xc3; /* harmless RET, used only if NX is unexpectedly ineffective */
+    if(!protect_page(ALIAS,NX))ok=0;
+    u64 before=stats.ro_faults;
+    if(!arm(1,ALIAS,(u64)vm_write_fault,(u64)vm_write_resume,3))ok=0;
+    if(!vm_probe_write((void*)ALIAS)||armed||stats.ro_faults!=before+1||v[0]!=0xc3)ok=0;
+    armed=0;
+    before=stats.nx_faults;
+    if(v[0]==0xc3){
+        if(!arm(2,ALIAS,ALIAS,(u64)vm_nx_resume,17))ok=0;
+        if(!vm_probe_nx((void*)ALIAS)||armed||stats.nx_faults!=before+1)ok=0;
+    }else ok=0;
+    armed=0;
+    if(!protect_page(ALIAS,W|NX))return 0;
+    for(unsigned i=0;i<4096;i++)v[i]=0;
+    if(!unmap_page(ALIAS))return 0;
+    before=stats.absent_faults;
+    if(!arm(3,ALIAS,(u64)vm_read_fault,(u64)vm_read_resume,0))ok=0;
+    if(!vm_probe_read((void*)ALIAS)||armed||stats.absent_faults!=before+1)ok=0;
+    armed=0;
+    for(unsigned i=0;i<4;i++){
+        u64 guard=gdt_guard_address(i);before=stats.guard_faults;
+        if(!arm(4,guard,(u64)vm_read_fault,(u64)vm_read_resume,0))ok=0;
+        if(!vm_probe_read((void*)guard)||armed||stats.guard_faults!=before+1)ok=0;
+        armed=0;
+    }
+    return phys_free(pa,1)&&ok;
+}
+VmStats vm_stats(void){
+    stats.root=active?(u64)root:0;stats.tables=used;stats.mapped_pages=mapped;return stats;
+}

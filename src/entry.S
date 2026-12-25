@@ -13,8 +13,12 @@ enter_kernel:
     hlt
     jmp 1b
 .section .bss
-.balign 16
+.balign 4096
+.global kernel_stack_guard
+kernel_stack_guard:
+    .skip 4096
 kernel_stack_start:
     .skip 65536
+.global kernel_stack_end
 kernel_stack_end:
 .section .note.GNU-stack,"",@progbits

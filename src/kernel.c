@@ -3,10 +3,12 @@
 #include "font.h"
 #include "memory.h"
 #include "exceptions.h"
+#include "gdt.h"
+#include "paging.h"
 
 static BootInfo hw;
 static unsigned view=0, shift_down=0, e0=0;
-static int memory_ok,break_ok;
+static int memory_ok,break_ok,gdt_ok,vm_ok,ist_ok;
 static char vendor[13], cpu_brand[49];
 static char cmd[80]; static unsigned cmdlen;
 #define LINES 10
@@ -38,6 +40,31 @@ static void box(int x,int y,int w,int h,u32 rgb){
     if(w<=0||h<=0)return;
     volatile u32 *fb=(volatile u32*)hw.frame;u32 px=color(rgb);
     for(int j=0;j<h;j++){volatile u32 *row=fb+(u64)(y+j)*hw.pitch+x;for(int i=0;i<w;i++)row[i]=px;}
+}
+typedef struct {int x,y;} LogoPoint;
+static void polygon(int x,int y,const LogoPoint *v,unsigned count,u32 rgb){
+    for(int py=0;py<32;py++)for(int px=0;px<32;px++){
+        int inside=0;
+        for(unsigned i=0,j=count-1;i<count;j=i++){
+            int ay=v[i].y,by=v[j].y,ax=v[i].x,bx=v[j].x;
+            if((ay>py)!=(by>py)){
+                int lhs=(px-ax)*(by-ay),rhs=(bx-ax)*(py-ay);
+                if((by>ay&&lhs<rhs)||(by<ay&&lhs>rhs))inside=!inside;
+            }
+        }
+        if(inside)box(x+px,y+py,1,1,rgb);
+    }
+}
+static void sparrow_logo(int x,int y){
+    static const LogoPoint body[]={{1,12},{11,15},{15,10},{19,6},{25,6},{28,9},{28,12},{32,14},{27,16},{25,22},{21,25},{14,24},{11,21},{3,19},{8,17}};
+    static const LogoPoint wing[]={{10,17},{18,13},{22,15},{19,19},{14,20}};
+    static const LogoPoint foot1[]={{15,23},{17,28},{20,28},{20,29},{15,29},{13,23}};
+    static const LogoPoint foot2[]={{20,23},{22,26},{25,26},{25,27},{21,27},{18,24}};
+    polygon(x,y,body,sizeof(body)/sizeof(body[0]),teal);
+    polygon(x,y,wing,sizeof(wing)/sizeof(wing[0]),0x0c182b);
+    box(x+24,y+9,2,2,0x0c182b);
+    polygon(x,y,foot1,sizeof(foot1)/sizeof(foot1[0]),teal);
+    polygon(x,y,foot2,sizeof(foot2)/sizeof(foot2[0]),teal);
 }
 static const u8* glyph(char c){
     if(c>='a'&&c<='z')c-=32;
@@ -116,6 +143,16 @@ static void memory_info(void){
     copy(line,"FREE PAGES: ",72);number(n,p.free_pages);append(line,n,72);logline(line);
     copy(line,"LIVE ALLOCATIONS: ",72);number(n,p.live_allocations);append(line,n,72);logline(line);
 }
+static void vm_info(void){
+    VmStats p=vm_stats();char line[72],n[24];
+    copy(line,"OWN PAGE TABLES: ",72);number(n,p.tables);append(line,n,72);logline(line);
+    copy(line,"MAPPED PAGES: ",72);number(n,p.mapped_pages);append(line,n,72);logline(line);
+    copy(line,"RO / NX / ABSENT FAULTS: ",72);
+    number(n,p.ro_faults);append(line,n,72);append(line," / ",72);
+    number(n,p.nx_faults);append(line,n,72);append(line," / ",72);
+    number(n,p.absent_faults);append(line,n,72);logline(line);
+    copy(line,"STACK GUARD FAULTS: ",72);number(n,p.guard_faults);append(line,n,72);logline(line);
+}
 static void draw(void){
     if(!hw.frame)return;
     int w=hw.width,h=hw.height,small=w<800;
@@ -124,9 +161,9 @@ static void draw(void){
     /* Handmade desktop wallpaper: layered geometric light, not an external image. */
     for(int i=0;i<h;i+=4){unsigned t=(unsigned)(i*42/(h?h:1));box(0,i,w,4,((12+t/3)<<16)|((20+t/2)<<8)|(38+t));}
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
-    box(m,13,22,22,teal);box(m+4,17,14,14,deep);box(m+10,9,6,30,teal);
+    sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.2  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.3  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM"};
     for(unsigned i=0;i<3;i++){int tx=m+(int)i*(small?126:154);box(tx,h-33,small?118:144,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -148,7 +185,9 @@ static void draw(void){
           text(m+16,wy+62,"[ PASS ]  EXIT BOOT SERVICES",1,teal);
           if(wh>100)text(m+16,wy+80,memory_ok?"[ PASS ] PHYSICAL PAGE ALLOCATOR":"[ FAIL ] PHYSICAL PAGE ALLOCATOR",1,memory_ok?teal:0xffaaaa);
           if(wh>122)text(m+16,wy+98,break_ok?"[ PASS ] OWN IDT / BREAKPOINT RETURN":"[ FAIL ] OWN IDT SELF TEST",1,break_ok?teal:0xffaaaa);
-          if(wh>150)text(m+16,wy+126,"PRESS F2 TO OPEN THE TERMINAL. TYPE HELP.",1,muted);
+          if(wh>140)text(m+16,wy+116,gdt_ok&&ist_ok?"[ PASS ] OWN GDT / TSS / EXCEPTION STACK":"[ FAIL ] GDT / TSS / IST",1,gdt_ok&&ist_ok?teal:0xffaaaa);
+          if(wh>160)text(m+16,wy+134,vm_ok?"[ PASS ] OWN PAGING / RO / NX / UNMAPPED":"[ FAIL ] PAGE PROTECTION",1,vm_ok?teal:0xffaaaa);
+          if(wh>180)text(m+16,wy+160,"PRESS F2 TO OPEN THE TERMINAL. TYPE HELP.",1,muted);
         }
     }else if(view==1){
         int top=y-8, bh=h-top-taskh-14;box(m,top,w-2*m,bh,border);box(m+1,top+1,w-2*m-2,bh-2,0x0b1323);
@@ -170,9 +209,14 @@ static void draw(void){
         copy(a,"FREE 4K PAGES: ",72);number(n,p.free_pages);append(a,n,72);text(m+16,y+181,a,1,teal);
         copy(a,"LIVE ALLOCATIONS: ",72);number(n,p.live_allocations);append(a,n,72);text(m+16,y+206,a,1,ink);
         copy(a,"BREAKPOINT RETURNS: ",72);number(n,exceptions_break_count());append(a,n,72);text(m+16,y+231,a,1,teal);
-        text(m+16,y+263,"IDT: OWN TABLE / INTERRUPTS MASKED",1,ink);
-        text(m+16,y+289,"PAGING AND GDT STILL INHERITED FROM UEFI.",1,muted);
-        text(m+16,y+315,"DRIVERS, USER PROCESSES AND APP ABIS: PLANNED.",1,muted);
+        VmStats v=vm_stats();
+        copy(a,"OWN PAGE TABLES: ",72);number(n,v.tables);append(a,n,72);text(m+16,y+256,a,1,ink);
+        copy(a,"MAPPED 4K PAGES: ",72);number(n,v.mapped_pages);append(a,n,72);text(m+16,y+281,a,1,teal);
+        copy(a,"RO / NX / UNMAPPED FAULTS: ",72);number(n,v.ro_faults);append(a,n,72);append(a," / ",72);number(n,v.nx_faults);append(a,n,72);append(a," / ",72);number(n,v.absent_faults);append(a,n,72);text(m+16,y+306,a,1,teal);
+        copy(a,"EXCEPTION STACK RETURNS: ",72);number(n,exceptions_ist_count());append(a,n,72);text(m+16,y+331,a,1,ink);
+        copy(a,"STACK GUARD FAULTS: ",72);number(n,v.guard_faults);append(a,n,72);text(m+16,y+356,a,1,teal);
+        text(m+16,y+382,"OWN GDT / IDT / TSS / CR3. ALL MAPPINGS SUPERVISOR.",1,teal);
+        text(m+16,y+408,"INTERRUPTS MASKED. USER PROCESSES AND DRIVERS: PLANNED.",1,muted);
     }
 }
 static int parse_u(const char **s,u64 *n){*n=0;unsigned c=0;while(**s>='0'&&**s<='9'){if(c++>=8)return 0;*n=*n*10+(unsigned)(*(*s)++-'0');}return c!=0;}
@@ -184,11 +228,14 @@ static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)|
 }
 static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
-    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM");}
+    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM");}
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
     else if(eq(cmd,"mem"))memory_info();
     else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
     else if(eq(cmd,"break")){u64 prev=exceptions_break_count();exceptions_break_test();logline(exceptions_break_count()==prev+1?"BREAKPOINT RETURN: PASS":"BREAKPOINT RETURN: FAIL");}
+    else if(eq(cmd,"vm"))vm_info();
+    else if(eq(cmd,"vmtest"))logline(vm_selftest()?"VIRTUAL MEMORY SELF TEST: PASS":"VIRTUAL MEMORY SELF TEST: FAIL");
+    else if(eq(cmd,"isttest"))logline(exceptions_ist_test()?"EXCEPTION STACK TEST: PASS":"EXCEPTION STACK TEST: FAIL");
     else if(eq(cmd,"gpfaulttest"))exceptions_gp_test();
     else if(eq(cmd,"faulttest"))exceptions_fatal_test();
     else if(eq(cmd,"clear"))line_count=0;
@@ -218,13 +265,26 @@ static void scan(u8 k){
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.2\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.3\n");
+    gdt_init();gdt_ok=gdt_verify();
+    serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
     exceptions_break_test();break_ok=exceptions_break_count()==1;
     serial(break_ok?"SPARROW: IDT BREAKPOINT PASS\n":"SPARROW: IDT BREAKPOINT FAIL\n");
+    ist_ok=exceptions_ist_test();serial(ist_ok?"SPARROW: IST STACK PASS\n":"SPARROW: IST STACK FAIL\n");
     memory_ok=phys_init(hw.memory_map,hw.memory_map_bytes,hw.memory_desc_size,hw.frame,hw.frame_bytes)&&memory_test();
     serial(memory_ok?"SPARROW: PHYS ALLOCATOR PASS\n":"SPARROW: PHYS ALLOCATOR FAIL\n");
-    logline("SPARROW OS 0.2 / NATIVE X86-64");
+    if(!gdt_ok||!break_ok||!ist_ok||!memory_ok||!vm_init(&hw)){
+        serial("SPARROW: VIRTUAL MEMORY INIT FAIL\n");
+        for(;;)__asm__ volatile("cli; hlt");
+    }
+    serial("SPARROW: OWN CR3 ACTIVE\n");
+    vm_ok=vm_selftest();
+    diagnostic_line("SPARROW: OWN CR3 ROOT ",vm_stats().root);
+    serial(vm_registers_verify()?"SPARROW: HARDWARE W-X PASS\n":"SPARROW: HARDWARE W-X FAIL\n");
+    serial(vm_ok?"SPARROW: VM PROTECTION PASS\n":"SPARROW: VM PROTECTION FAIL\n");
+    if(!vm_ok){for(;;)__asm__ volatile("cli; hlt");}
+    logline("SPARROW OS 0.3 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){

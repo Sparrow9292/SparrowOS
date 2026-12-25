@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Boot original image in external QEMU/OVMF; they aren't part of the OS."""
-import json, os, pathlib, shutil, subprocess, tempfile, time, select
+import json, os, pathlib, shutil, subprocess, tempfile, time, select, re
 r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.2.vdi' if disk_format=='vdi' else 'SparrowOS-0.2.img')
+disk=r/'build'/('SparrowOS-0.3.vdi' if disk_format=='vdi' else 'SparrowOS-0.3.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -61,7 +61,18 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/desktop.ppm')}})
             wait_text(proc,serial,b'SPARROW: PHYS ALLOCATOR PASS',10)
             wait_text(proc,serial,b'SPARROW: IDT BREAKPOINT PASS',10)
-            print('PASS: native original kernel reached after ExitBootServices, allocator and own IDT',flush=True)
+            for marker in (b'SPARROW: OWN GDT TSS PASS',b'SPARROW: IST STACK PASS',b'SPARROW: OWN CR3 ACTIVE',b'SPARROW: VM PROTECTION PASS',b'SPARROW: HARDWARE W-X PASS'):
+                wait_text(proc,serial,marker,10)
+            registers=qmp(proc,{'execute':'human-monitor-command','arguments':{'command-line':'info registers'}})
+            root=re.search(rb'OWN CR3 ROOT ([0-9A-F]+)',serial.read_bytes())
+            assert root
+            cr3=re.search(r'CR3=([0-9a-fA-F]+)',registers)
+            cr0=re.search(r'CR0=([0-9a-fA-F]+)',registers)
+            assert cr3 and int(cr3.group(1),16)==int(root.group(1),16)
+            assert cr0 and int(cr0.group(1),16)&(1<<16)
+            assert re.search(r'TR =0018',registers),registers
+            (r/'build/registers.txt').write_text(registers)
+            print('PASS: own CR3, GDT, TSS, IST and hardware page protection after ExitBootServices',flush=True)
             key(proc,'f2');wait_text(proc,serial,b'VIEW 1',15)
             type_text(proc,'help\n')
             wait_text(proc,serial,b'HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30',20)
@@ -70,7 +81,16 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             type_text(proc,'mem\n');wait_text(proc,serial,b'LIVE ALLOCATIONS: 0',20)
             type_text(proc,'memtest\n');wait_text(proc,serial,b'PAGE ALLOCATOR SELF TEST: PASS',20)
             type_text(proc,'break\n');wait_text(proc,serial,b'BREAKPOINT RETURN: PASS',20)
-            print('PASS: physical allocator, release and exception return through live terminal',flush=True)
+            type_text(proc,'vmtest\n');wait_text(proc,serial,b'VIRTUAL MEMORY SELF TEST: PASS',20)
+            type_text(proc,'isttest\n');wait_text(proc,serial,b'EXCEPTION STACK TEST: PASS',20)
+            type_text(proc,'vm\n');wait_text(proc,serial,b'RO / NX / ABSENT FAULTS: 2 / 2 / 2',20)
+            wait_text(proc,serial,b'STACK GUARD FAULTS: 8',20)
+            type_text(proc,'mem\n')
+            deadline=time.monotonic()+15
+            while serial.read_bytes().count(b'LIVE ALLOCATIONS: 0')<2:
+                if time.monotonic()>deadline:raise RuntimeError('Second memory check missing')
+                time.sleep(.1)
+            print('PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and four stack guards, recovered, returned from alternate stack',flush=True)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/terminal.ppm')}})
             print('PASS: live kernel accepts keyboard input and computes 12+30=42',flush=True)
             key(proc,'f3');wait_text(proc,serial,b'VIEW 2',15)
@@ -80,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')
             wait_text(proc,serial,b'VECTOR: 000000000000000D' if gp else b'VECTOR: 0000000000000006',20)
-            wait_text(proc,serial,b'ERROR: 000000000000FFFC' if gp else b'ERROR: 0000000000000000',10)
+            wait_text(proc,serial,b'ERROR: 000000000000FFF8' if gp else b'ERROR: 0000000000000000',10)
             wait_text(proc,serial,b'RIP: ',10)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/panic.ppm')}})
             if proc.poll() is not None:raise RuntimeError('Unexpected reset')

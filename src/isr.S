@@ -1,6 +1,6 @@
 /* Original x86-64 exception entry stubs. */
 .section .text
-.global isr_base,isr_unexpected
+.global isr_base,isr_unexpected,isr_ist_test
 .extern exception_dispatch
 isr_base:
 isr_0:
@@ -124,6 +124,11 @@ isr_31:
 isr_unexpected:
     pushq $0
     pushq $255
+    jmp isr_common
+isr_ist_test:
+    pushq $0
+    pushq $128
+    jmp isr_common
 isr_common:
     cld
     pushq %rax
