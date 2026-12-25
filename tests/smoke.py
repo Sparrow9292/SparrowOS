@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.9.vdi' if disk_format=='vdi' else 'SparrowOS-0.9.img')
+disk=r/'build'/('SparrowOS-0.10.vdi' if disk_format=='vdi' else 'SparrowOS-0.10.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -48,7 +48,10 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
     args=[qemu,'-machine','q35','-accel','tcg','-m',ram,'-cpu',cpu,'-smp','1',
           '-drive',f'if=pflash,format=raw,readonly=on,file={firmware}',
           '-drive',f'if=pflash,format=raw,file={v}',
-          '-drive',f'if=virtio,format={disk_format},file={disk}',
+          '-drive',f'if=none,id=bootdisk,format={disk_format},file={disk}',
+          '-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
+          '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.10.img"}',
+          '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
           '-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
     if os.environ.get('QEMU_DATA'):args.extend(['-L',os.environ['QEMU_DATA']])
@@ -63,6 +66,8 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             wait_text(proc,serial,b'SPARROW: IDT BREAKPOINT PASS',10)
             for marker in (b'SPARROW: OWN GDT TSS PASS',b'SPARROW: IST STACK PASS',b'SPARROW: OWN CR3 ACTIVE',b'SPARROW: VM PROTECTION PASS',b'SPARROW: HARDWARE W-X PASS',b'SPARROW: SCHEDULER PASS',b'SPARROW: USER ISOLATION PASS',b'SPARROW: PROCESS LIFECYCLE PASS',b'SPARROW: USER PREEMPTION PASS'):
                 wait_text(proc,serial,marker,10)
+            for marker in (b'SPARROW: NATIVE AHCI READY',b'SATA DEVICES: 2',b'DISK 1 ROTATING / GPT FAT32',b'DISK 2 SOLID STATE / GPT FAT32'):
+                wait_text(proc,serial,marker,15)
             registers=qmp(proc,{'execute':'human-monitor-command','arguments':{'command-line':'info registers'}})
             root=re.search(rb'OWN CR3 ROOT ([0-9A-F]+)',serial.read_bytes())
             assert root
@@ -207,6 +212,17 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
                 if time.monotonic()>deadline:raise RuntimeError('SPX memory check missing')
                 time.sleep(.1)
             print('PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped',flush=True)
+            key(proc,'f7');wait_text(proc,serial,b'VIEW 6',15)
+            key(proc,'r');wait_text(proc,serial,b'NATIVE DISK READ TEST: PASS',25)
+            key(proc,'2');time.sleep(.4)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/storage.ppm')}})
+            key(proc,'a');wait_text(proc,serial,b'DISK SPX EXECUTION: PASS',25)
+            wait_text(proc,serial,b'APP OUTPUT: LOADED FROM SATA DISK',15)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/storage-app.ppm')}})
+            key(proc,'f2');type_text(proc,'procs\n')
+            for mark in (b'PROCESSES CREATED: 287',b'PROCESSES REAPED: 287'):
+                wait_text(proc,serial,mark,20)
+            print('PASS: two AHCI SATA media (rotating and nonrotating) detected after ExitBootServices, GPT/FAT32 native reads, fragmented file, disk-only SPX executed in CPL3',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

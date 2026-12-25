@@ -395,6 +395,12 @@ int user_app_launch(unsigned index){
     if(index==3)ok=ok&&app_faults==fault+1;
     irq_restore(irq);return ok;
 }
+int user_app_disk(const u8 *file,usize length){
+    if(!scheduler_stats().ticks)return 0;
+    u64 irq=irq_save();
+    int ok=app_run_blob(file,length,"DISKAPP.SPX",0)&&output_is("LOADED FROM SATA DISK");
+    irq_restore(irq);return ok;
+}
 /* Real in-kernel format rejection tests before any allocation or execution. */
 int user_app_selftest(void){
     if(!ready||active||live||bg_enabled)return 0;

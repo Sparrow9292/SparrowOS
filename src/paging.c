@@ -141,6 +141,11 @@ int vm_registers_verify(void){
     return (cr0&(1ULL<<16))&&(cr3&ADDR)==(u64)root&&(rdmsr(0xc0000080u)&(1ULL<<11))&&
         code&&(*code&P)&&!(*code&(W|NX|4))&&data&&(*data&P)&&(*data&W)&&(*data&NX)&&!(*data&4);
 }
+/* Map a firmware-assigned PCI MMIO register page before user roots exist. */
+int vm_map_mmio_page(u64 base){
+    if(!vm_registers_verify()||!base||(base&4095)||base>=0x100000000ULL)return 0;
+    return map_page(base,base,W|NX|PCD|PWT);
+}
 int vm_selftest(void){
     if(!active||!vm_registers_verify())return 0;
     u64 pa=phys_alloc(1);if(!pa)return 0;

@@ -12,18 +12,24 @@ PART_GUID=uuid.UUID('58101001-5272-4f57-8d00-000000000002')
 def p(fmt,*args): return struct.pack('<'+fmt,*args)
 def crc(data): return zlib.crc32(data)&0xffffffff
 def put(buf,off,fmt,*args): struct.pack_into('<'+fmt,buf,off,*args)
-def gpt_header(current,other,entry_lba,entries_crc):
+def gpt_header(current,other,entry_lba,entries_crc,media=False):
     h=bytearray(SECTOR); h[:8]=b'EFI PART'
     put(h,8,'IIIIQQQQ',0x10000,92,0,0,current,other,34,TOTAL-34)
-    h[56:72]=DISK_GUID.bytes_le
+    h[56:72]=(uuid.UUID('58101001-5272-4f57-8d00-000000000003') if media else DISK_GUID).bytes_le
     put(h,72,'QIII',entry_lba,128,128,entries_crc)
     put(h,16,'I',crc(h[:92])); return h
 def dir_entry(name,attr,cluster,size=0):
     e=bytearray(32);e[:11]=name; e[11]=attr
     put(e,20,'H',(cluster>>16)&65535);put(e,26,'HI',cluster&65535,size);return e
-def write_image(efi_path,out_path):
-    payload=pathlib.Path(efi_path).read_bytes()
-    if not payload.startswith(b'MZ') or len(payload)>4*1024*1024: raise ValueError('not expected EFI executable')
+def write_image(efi_path,out_path,media=False):
+    payload=b'' if media else pathlib.Path(efi_path).read_bytes()
+    if not media and (not payload.startswith(b'MZ') or len(payload)>4*1024*1024): raise ValueError('not expected EFI executable')
+    app_dir=pathlib.Path(efi_path).parent
+    if media:
+        extra=[(b'MEDIA   TXT',b'SPARROW SATA DATA MEDIA\r\nREAD ONLY TEST\r\n'+b'0123456789ABCDEF'*40),(b'DISKAPP SPX',(app_dir/'disk.spx').read_bytes())]
+    else:
+        extra=[(b'README  TXT',b'SPARROW OS BOOT DISK\r\nNATIVE SATA READ ONLY\r\n'),(b'HELLO   SPX',(app_dir/'hello.spx').read_bytes()),(b'CALC    SPX',(app_dir/'calc.spx').read_bytes())]
+
     path=pathlib.Path(out_path)
     if path.exists() and not path.is_file(): raise ValueError('destination must be a regular file')
     with path.open('wb') as f:
@@ -35,11 +41,11 @@ def write_image(efi_path,out_path):
         mbr=bytearray(SECTOR);mbr[446:462]=p('B3sB3sII',0,b'\0\x02\0',0xEE,b'\xff\xff\xff',1,TOTAL-1);mbr[510:]=b'\x55\xaa'
         sector(0,mbr)
         entries=bytearray(128*128)
-        entries[:16]=ESP_TYPE.bytes_le;entries[16:32]=PART_GUID.bytes_le
+        entries[:16]=ESP_TYPE.bytes_le;entries[16:32]=(uuid.UUID('58101001-5272-4f57-8d00-000000000004') if media else PART_GUID).bytes_le
         put(entries,32,'QQQ',START,END,0);entries[56:78]='SPARROW ESP'.encode('utf-16le')
         c=crc(entries)
-        sector(1,gpt_header(1,TOTAL-1,2,c));sector(2,entries)
-        sector(TOTAL-33,entries);sector(TOTAL-1,gpt_header(TOTAL-1,1,TOTAL-33,c))
+        sector(1,gpt_header(1,TOTAL-1,2,c,media));sector(2,entries)
+        sector(TOTAL-33,entries);sector(TOTAL-1,gpt_header(TOTAL-1,1,TOTAL-33,c,media))
         # FAT32: single-sector clusters, 32 reserved sectors, two FAT copies.
         reserved=32;fats=2;fat_size=1024
         clusters=PART_SECTORS-reserved-fats*fat_size
@@ -49,24 +55,40 @@ def write_image(efi_path,out_path):
         put(boot,11,'HBHBHHBHHHII',SECTOR,1,reserved,fats,0,0,0xf8,0,63,255,START,PART_SECTORS)
         put(boot,36,'IHHIHH',fat_size,0,0,2,1,6)
         boot[64]=0x80;boot[66]=0x29;put(boot,67,'I',0x53505730)
-        boot[71:82]=b'SPARROW OS ';boot[82:90]=b'FAT32   ';boot[510:]=b'\x55\xaa'
+        boot[71:82]=b'SPARROW MED' if media else b'SPARROW OS ';boot[82:90]=b'FAT32   ';boot[510:]=b'\x55\xaa'
         sector(START,boot);sector(START+6,boot)
         fs=bytearray(SECTOR);put(fs,0,'I',0x41615252);put(fs,484,'I',0x61417272)
         count=(len(payload)+SECTOR-1)//SECTOR
-        put(fs,488,'II',clusters-3-count,5+count);put(fs,508,'I',0xaa550000)
+        allocations=[];next_cluster=5+count
+        for name,data in extra:
+            # Allocate each file in two-sector-stride slots: explicit FAT chains,
+            # including fragmented multi-sector files.
+            n=(len(data)+SECTOR-1)//SECTOR
+            chain=[next_cluster+2*i for i in range(n)]
+            next_cluster+=2*n
+            allocations.append((name,data,chain))
+        put(fs,488,'II',clusters-3-count-sum(len(chain) for _,_,chain in allocations),next_cluster);put(fs,508,'I',0xaa550000)
         sector(START+1,fs);sector(START+7,fs)
         fat=bytearray(fat_size*SECTOR)
         for cluster,value in [(0,0x0ffffff8),(1,0x0fffffff),(2,0x0fffffff),(3,0x0fffffff),(4,0x0fffffff)]:
             put(fat,cluster*4,'I',value)
         for i in range(count):put(fat,(5+i)*4,'I',0x0fffffff if i==count-1 else 6+i)
+        for _,_,chain in allocations:
+            for j,n in enumerate(chain):put(fat,n*4,'I',chain[j+1] if j+1<len(chain) else 0x0fffffff)
         sector(START+reserved,fat);sector(START+reserved+fat_size,fat)
         def cluster(n,data): sector(first_data+n-2,data)
-        root=dir_entry(b'SPARROW OS ',8,0)+dir_entry(b'EFI        ',16,3)
+        root=dir_entry(b'SPARROW MED' if media else b'SPARROW OS ',8,0)
+        if not media:root+=dir_entry(b'EFI        ',16,3)
+        for name,data,chain in allocations:root+=dir_entry(name,32,chain[0],len(data))
         efi=dir_entry(b'.          ',16,3)+dir_entry(b'..         ',16,0)+dir_entry(b'BOOT       ',16,4)
         bootdir=dir_entry(b'.          ',16,4)+dir_entry(b'..         ',16,3)+dir_entry(b'BOOTX64 EFI',32,5,len(payload))
-        cluster(2,root);cluster(3,efi);cluster(4,bootdir)
-        for i in range(count):cluster(5+i,payload[i*SECTOR:(i+1)*SECTOR])
+        cluster(2,root)
+        if not media:
+            cluster(3,efi);cluster(4,bootdir)
+            for i in range(count):cluster(5+i,payload[i*SECTOR:(i+1)*SECTOR])
+        for _,data,chain in allocations:
+            for j,n in enumerate(chain):cluster(n,data[j*SECTOR:(j+1)*SECTOR])
     print(f'Created {path} ({path.stat().st_size} bytes), GPT/FAT32 UEFI x64')
 if __name__=='__main__':
-    if len(sys.argv)!=3:raise SystemExit('make_disk.py BOOTX64.EFI output.img')
-    write_image(sys.argv[1],sys.argv[2])
+    if len(sys.argv) not in (3,4) or (len(sys.argv)==4 and sys.argv[3]!='--media'):raise SystemExit('make_disk.py BOOTX64.EFI output.img [--media]')
+    write_image(sys.argv[1],sys.argv[2],len(sys.argv)==4)

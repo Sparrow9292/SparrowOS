@@ -120,6 +120,27 @@
 
 [Отчёт тестирования версии 0.9](v0.9/TEST_REPORT.txt)
 
+## v0.10
+- [desktop-intel.png](v0.10/desktop-intel.png)
+- [terminal-intel.png](v0.10/terminal-intel.png)
+- [system-intel.png](v0.10/system-intel.png)
+- [tasks-intel.png](v0.10/tasks-intel.png)
+- [tasks-paused-intel.png](v0.10/tasks-paused-intel.png)
+- [jobs-ready-intel.png](v0.10/jobs-ready-intel.png)
+- [lifecycle-intel.png](v0.10/lifecycle-intel.png)
+- [preempt-intel.png](v0.10/preempt-intel.png)
+- [background-intel.png](v0.10/background-intel.png)
+- [background-fault-intel.png](v0.10/background-fault-intel.png)
+- [app-hello-intel.png](v0.10/app-hello-intel.png)
+- [app-calc-intel.png](v0.10/app-calc-intel.png)
+- [app-test-intel.png](v0.10/app-test-intel.png)
+- [storage-intel.png](v0.10/storage-intel.png)
+- [storage-app-intel.png](v0.10/storage-app-intel.png)
+- [storage-app-amd.png](v0.10/storage-app-amd.png)
+- [panic-intel.png](v0.10/panic-intel.png)
+
+[Отчёт тестирования версии 0.10](v0.10/TEST_REPORT.txt)
+
 ## Отдельная демонстрация интерфейса
 Макет 0.2.1 не является ОС.
 [Макет HTML](../../interface/Sparrow_OS_Mockup.html)

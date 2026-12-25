@@ -5,6 +5,7 @@ typedef struct {u64 root,tables,mapped_pages,ro_faults,nx_faults,absent_faults,g
 int vm_init(const BootInfo *info);
 int vm_selftest(void);
 int vm_registers_verify(void);
+int vm_map_mmio_page(u64 base);
 int vm_handle_fault(u64 *rip,u64 error,u64 addr);
 VmStats vm_stats(void);
 #define USER_CODE 0x0000200000200000ULL
