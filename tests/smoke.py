@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.11.vdi' if disk_format=='vdi' else 'SparrowOS-0.11.img')
+disk=r/'build'/('SparrowOS-0.12.vdi' if disk_format=='vdi' else 'SparrowOS-0.12.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -46,18 +46,24 @@ def type_text(proc,s):
 with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
     t=pathlib.Path(tmp);v=t/'vars.fd';shutil.copyfile(vars_file,v);serial=t/'serial.log'
     nvme_boot=os.environ.get('TEST_NVME_BOOT')=='1'
+    usb_boot=os.environ.get('TEST_USB_BOOT')=='1'
     args=[qemu,'-machine','q35','-accel','tcg','-m',ram,'-cpu',cpu,'-smp','1',
           '-drive',f'if=pflash,format=raw,readonly=on,file={firmware}',
           '-drive',f'if=pflash,format=raw,file={v}',
           '-drive',f'if=none,id=bootdisk,format={disk_format},file={disk}']
     if nvme_boot:
         args+=['-device','nvme,drive=bootdisk,serial=SPARROW-NVME-BOOT,bootindex=1']
+    elif usb_boot:
+        args+=['-device','usb-ehci,id=ehci','-device','usb-storage,drive=bootdisk,bus=ehci.0,port=1,bootindex=1,removable=on']
     else:
         args+=['-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
-               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.11.img"}',
+               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.12.img"}',
                '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
-               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.11.img"}',
-               '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST']
+               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.12.img"}',
+               '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST',
+               '-device','usb-ehci,id=ehci',
+               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.12.img"}',
+               '-device','usb-storage,drive=usbdrive,bus=ehci.0,port=1,removable=on']
     args+=['-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
     if os.environ.get('QEMU_DATA'):args.extend(['-L',os.environ['QEMU_DATA']])
@@ -67,26 +73,32 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
         try:
             read_obj(proc,15);qmp(proc,{'execute':'qmp_capabilities'})
             wait_text(proc,serial,b'SPARROW: DESKTOP READY',100)
-            if nvme_boot:
-                for marker in (b'SPARROW: BLOCK DRIVERS READY',b'BLOCK DEVICES: 1',b'DISK 1 NVME SSD / GPT FAT32',b'SPARROW: USER PREEMPTION PASS'):
+            if nvme_boot or usb_boot:
+                kind='usb' if usb_boot else 'nvme'
+                device=b'DISK 1 USB MASS STORAGE / GPT FAT32' if usb_boot else b'DISK 1 NVME SSD / GPT FAT32'
+                for marker in (b'SPARROW: BLOCK DRIVERS READY',b'BLOCK DEVICES: 1',device,b'SPARROW: USER PREEMPTION PASS'):
                     wait_text(proc,serial,marker,15)
                 key(proc,'f7');wait_text(proc,serial,b'VIEW 6',15)
-                qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/nvme-boot.ppm')}})
+                qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build'/f'{kind}-boot.ppm')}})
                 key(proc,'f2');type_text(proc,'disks\n');time.sleep(.4)
                 data=serial.read_bytes()
                 amounts=re.findall(rb'SECTORS: [0-9]+   READS: ([0-9]+)',data)
                 assert len(amounts)>=2 and int(amounts[-1])>int(amounts[0])>=34,amounts
                 key(proc,'f6');key(proc,'h');wait_text(proc,serial,b'APP OUTPUT: HELLO FROM SPARROW APP',20)
-                (r/'build/serial-nvme-boot.log').write_bytes(serial.read_bytes())
-                print('PASS: UEFI boot from NVMe only, native NVMe GPT/FAT32 after ExitBootServices, root directory and CPL3 SPX application',flush=True)
+                (r/'build'/f'serial-{kind}-boot.log').write_bytes(serial.read_bytes())
+                print(f'PASS: UEFI boot from {kind.upper()} only, native GPT/FAT32 after ExitBootServices, root directory and CPL3 SPX application',flush=True)
                 raise SystemExit(0)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/desktop.ppm')}})
             wait_text(proc,serial,b'SPARROW: PHYS ALLOCATOR PASS',10)
             wait_text(proc,serial,b'SPARROW: IDT BREAKPOINT PASS',10)
             for marker in (b'SPARROW: OWN GDT TSS PASS',b'SPARROW: IST STACK PASS',b'SPARROW: OWN CR3 ACTIVE',b'SPARROW: VM PROTECTION PASS',b'SPARROW: HARDWARE W-X PASS',b'SPARROW: SCHEDULER PASS',b'SPARROW: USER ISOLATION PASS',b'SPARROW: PROCESS LIFECYCLE PASS',b'SPARROW: USER PREEMPTION PASS'):
                 wait_text(proc,serial,marker,10)
-            for marker in (b'SPARROW: BLOCK DRIVERS READY',b'BLOCK DEVICES: 3',b'DISK 1 SATA HDD / GPT FAT32',b'DISK 2 SATA SSD / GPT FAT32',b'DISK 3 NVME SSD / GPT FAT32'):
+            for marker in (b'SPARROW: BLOCK DRIVERS READY',b'BLOCK DEVICES: 4',b'DISK 1 SATA HDD / GPT FAT32',b'DISK 2 SATA SSD / GPT FAT32',b'DISK 3 NVME SSD / GPT FAT32',b'DISK 4 USB MASS STORAGE / GPT FAT32',b'USB STAGE: 0000000000000006'):
                 wait_text(proc,serial,marker,15)
+            if os.environ.get('TEST_USB_PROBE')=='1':
+                (r/'build/serial-usb-probe.log').write_bytes(serial.read_bytes())
+                print('PASS: USB enumeration and GPT/FAT32 mount',flush=True)
+                raise SystemExit(0)
             registers=qmp(proc,{'execute':'human-monitor-command','arguments':{'command-line':'info registers'}})
             root=re.search(rb'OWN CR3 ROOT ([0-9A-F]+)',serial.read_bytes())
             assert root
@@ -241,10 +253,14 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             key(proc,'3');time.sleep(.4);key(proc,'a')
             wait_text(proc,serial,b'APP OUTPUT: LOADED FROM NVME SSD',25)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/nvme-app.ppm')}})
+            key(proc,'4');time.sleep(.4);key(proc,'a')
+            wait_text(proc,serial,b'APP OUTPUT: LOADED FROM USB MEDIA',25)
+            key(proc,'f');wait_text(proc,serial,b'FRAGMENT ANALYSIS: 2 CLUSTERS / 2 EXTENTS',20)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/usb-app.ppm')}})
             key(proc,'f2');type_text(proc,'procs\n')
-            for mark in (b'PROCESSES CREATED: 288',b'PROCESSES REAPED: 288'):
+            for mark in (b'PROCESSES CREATED: 289',b'PROCESSES REAPED: 289'):
                 wait_text(proc,serial,mark,20)
-            print('PASS: SATA HDD, SATA SSD, and NVMe namespaces via shared block layer; native GPT/FAT32 fragmented files and two disk-only SPX apps executed in CPL3',flush=True)
+            print('PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

@@ -1,35 +1,36 @@
-# Sparrow OS 0.11 — native read-only block devices
+# Sparrow OS 0.12 — native read-only block devices
 
-The original block registry presents logical 512-byte sectors to the filesystem. Each device registers its transport, unit, capacity, model and read callback. The common API enforces bounds and tracks successful/failed reads, isolates a failed device without disabling the others, and has no write entry point.
+The original common registry exposes logical 512-byte sectors. Each transport registers capacity, model and a read callback. Range checks, counters and failure isolation apply uniformly. There is no block-write API.
 
 ## Drivers
 
-- PCI configuration mechanism 1, bus zero in this preview. Firmware-assigned BAR register pages mapped supervisor-only / non-executable / uncached; 64-bit NVMe BAR supported within the lower canonical address range.
-- AHCI SATA: one controller, one command slot per discovered port, IDENTIFY DEVICE (0xEC) and READ DMA EXT (0x25) only, 512-byte sectors and LBA48; polled completion.
-- NVMe PCIe: one controller, namespace 1, 512-byte NVM LBA format without metadata or protection information, 4 KiB memory pages. Controller enable/disable, aligned Admin SQ/CQ and one I/O SQ/CQ, depth eight, one outstanding command, CID and CQ phase/head validation with ring wrap, IDENTIFY controller and namespace, Set Features Number of Queues, Create I/O Completion/Submission Queue, NVM READ (0x02) only. No NVM write, trim or format path; polled completion. Static DMA pages remain reserved after timeouts.
+- PCI configuration mechanism 1, bus zero in this preview, firmware-assigned MMIO mappings supervisor-only / non-executable.
+- AHCI SATA: one controller, one command slot per discovered port. IDENTIFY DEVICE and READ DMA EXT, 512-byte sectors, LBA48; polling.
+- NVMe PCIe: one controller, namespace 1, 512-byte format without metadata/PI, aligned Admin and I/O queue pair, depth eight, one outstanding command, CID/CQ phase validation, NVM READ; polling.
+- EHCI USB 2.0: one direct high-speed root-port Mass Storage device, standard USB control enumeration (device/config descriptors, SET_ADDRESS, SET_CONFIGURATION), bounded interface/endpoint parser, DMA QH/qTD asynchronous schedule with explicit stop before reuse. PIT channel 2 provides bounded port reset/recovery waits before channel 0 starts. Bulk endpoints use BOT (CBW and CSW validation, data toggles), SCSI INQUIRY, TEST UNIT READY, REQUEST SENSE, READ CAPACITY(10), READ(10), LUN 0, 512-byte sectors; one command at a time. No xHCI, hubs, USB3/UAS, hotplug, general USB classes, or disk writes. Static DMA pages retained on failure.
 
-After ExitBootServices, the same native GPT/FAT32 reader works over SATA and NVMe. It checks protective MBR, primary GPT revision/header/CRC and entry-array CRC, and mounts the first EFI partition as FAT32. It bounds offsets and validates BPB/cluster chains. Root short-name listing and file reading up to 64 KiB; no writes, repair, arbitrary subdirectories or backup GPT validation at runtime. CRC is not authentication.
+After ExitBootServices, the same native GPT/FAT32 reader works over SATA, NVMe and USB. It validates primary GPT header/entry CRC, partition bounds, BPB and cluster chains. Root short-name listing and file reading up to 64 KiB; no writes, repair, arbitrary subdirectories or backup GPT validation at runtime. A read-only fragmentation inspector counts clusters and contiguous extents of a bounded file. CRC is not authentication.
 
-| Media | 0.11 status |
+| Media | 0.12 status |
 |---|---|
-| SATA HDD | QEMU AHCI device with 7200-RPM IDENTIFY flag tested, read-only |
-| SATA SSD | QEMU AHCI device with nonrotating IDENTIFY flag tested, read-only |
-| NVMe SSD | QEMU PCIe NVM controller namespace 1, read-only; separate NVMe-only UEFI boot tested |
-| External SATA devices | Not tested; same controller interface only |
-| USB flash / USB external HDD/SSD | Planned USB host and mass-storage drivers |
+| SATA HDD | QEMU AHCI device marked 7200 RPM, read-only |
+| SATA SSD | QEMU AHCI nonrotating device, read-only |
+| NVMe SSD | QEMU PCIe namespace 1, read-only |
+| USB flash / USB external HDD/SSD | One emulated EHCI high-speed BOT mass-storage device, read-only; compatible physical devices not tested |
+| USB-C/USB3/xHCI/UAS | Planned |
 | SD / microSD cards | Planned SD host controller / USB reader support |
-| Optical CD/DVD | Planned ATAPI/packet and ISO9660 |
+| Optical CD/DVD | Planned ATAPI and ISO9660 |
 | FAT32 | GPT first EFI partition, 512B logical sector, root short names, read-only |
 | exFAT, NTFS, ext filesystems | Planned, separate implementations and tests |
-| 4Kn sectors, hot-plug, writing, installer | Not implemented |
+| Formatting, HDD defragmentation, SSD TRIM | Planned; first read-only fragmentation analysis implemented, see DISK_MANAGEMENT.md |
 
 ## Test disks and launch
 
-- build/SparrowOS-0.11.img (or SparrowOS-0.11.vdi) — primary boot fixture.
-- build/SparrowMedia-0.11.img — nonboot SATA SSD fixture: MEDIA.TXT (two noncontiguous clusters) and DISKAPP.SPX (independently built, not in boot catalog).
-- build/SparrowNvme-0.11.img — nonboot NVMe fixture: NVME.TXT (two noncontiguous clusters with distinct data) and NVMEAPP.SPX (independently built, not in boot catalog).
-- tests/smoke.py attaches three images to QEMU q35's AHCI ports and PCIe NVMe device, runs actual keyboard UI. The inputs are snapshots; original hashes are compared unchanged.
-- TEST_NVME_BOOT=1 python3 tests/smoke.py attaches the primary image exclusively as an NVMe boot device.
-- F7 STORAGE: select 1/2/3, R read test, A execute the disk-only SPX from selected data device. F2: disks, disktest, diskrun, nvmerun.
+- build/SparrowOS-0.12.img (or SparrowOS-0.12.vdi) — primary boot fixture.
+- build/SparrowMedia-0.12.img — SATA SSD fixture: MEDIA.TXT and DISKAPP.SPX.
+- build/SparrowNvme-0.12.img — NVMe fixture: NVME.TXT and NVMEAPP.SPX.
+- build/SparrowUsb-0.12.img — USB BOT fixture: USB.TXT and USBAPP.SPX. Each text file contains two noncontiguous clusters and a distinct test pattern. The SPX files are independently compiled, not embedded in boot catalog.
+- tests/smoke.py attaches four images to QEMU q35 AHCI, NVMe and EHCI; original hashes are compared unchanged. Can also test an NVMe-only or USB-only UEFI boot.
+- F7 STORAGE: select 1–4, R read test, A execute the disk-only SPX, F read-only fragmentation analysis. F2: disks, disktest, diskrun, nvmerun, usbrun, fragcheck.
 
-Only virtual machines, no physical hardware or working-disk installation. For delivery on real hardware, DMA isolation, comprehensive PCI enumeration, controller handoff/PCI power, queue/error handling, namespaces, device removal, and security review need further implementation. Hardware interface standards are not imported source code. See SOURCES.md.
+Only virtual machines, no physical hardware or working-disk installation. For delivery on real hardware, DMA isolation, comprehensive PCI enumeration, controller handoff/PCI power, queue/error handling, namespaces, USB reset recovery, device removal, and security review need further implementation. Hardware interface standards are not imported source code. See SOURCES.md.

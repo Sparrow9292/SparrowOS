@@ -6,6 +6,10 @@ u32 pci_read(unsigned d,unsigned f,unsigned reg){
     if(d>=32||f>=8||reg>=256)return ~0u;
     out32(0xcf8,0x80000000u|(d<<11)|(f<<8)|(reg&0xfc));return in32(0xcfc);
 }
+void pci_write(unsigned d,unsigned f,unsigned reg,u32 v){
+    if(d>=32||f>=8||reg>=256||(reg&3))return;
+    out32(0xcf8,0x80000000u|(d<<11)|(f<<8)|reg);out32(0xcfc,v);
+}
 void pci_enable_dma(unsigned d,unsigned f){
     if(d>=32||f>=8)return;
     u16 v=(u16)pci_read(d,f,4);

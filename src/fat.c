@@ -107,3 +107,24 @@ int fat_read(const FatVolume*v,const char name[11],u8*out,usize cap,usize*length
     }
     return 0;
 }
+
+/* Read-only fragmentation measurement for a bounded root file.
+ * No relocation or modification of any FAT entry. */
+int fat_analyze(const FatVolume*v,const char name[11],u32*clusters,u32*extents){
+    if(!name||!clusters||!extents)return 0;
+    *clusters=*extents=0;FatFile f={0};unsigned count;
+    if(!scan(v,0,&count,name,&f)||f.bytes>65536)return 0;
+    if(!f.bytes)return f.cluster==0;
+    u32 need=(u32)(((u64)f.bytes+(u64)v->spc*512-1)/((u64)v->spc*512));
+    if(!need||need>128)return 0;
+    u32 c=f.cluster,previous=0,parts=0;
+    for(unsigned i=0;i<need;i++){
+        if(!valid_cluster(v,c))return 0;
+        if(!i||c!=previous+1)parts++;
+        u32 n;if(!next_cluster(v,c,&n))return 0;
+        if(i+1==need){if(n<0x0ffffff8u)return 0;*clusters=need;*extents=parts;return 1;}
+        if(n>=0x0ffffff8u)return 0;
+        previous=c;c=n;
+    }
+    return 0;
+}

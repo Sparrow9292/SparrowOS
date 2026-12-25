@@ -5,6 +5,7 @@
 #include "memory.h"
 #include "scheduler.h"
 #include "app.h"
+#include "disk.h"
 typedef struct {u64 root,ip,stack,pid,previous,probe,next,mode;} RunArgs;
 typedef UserFrame CallFrame;
 _Static_assert(sizeof(CallFrame)==160,"user interrupt frame");
@@ -395,10 +396,10 @@ int user_app_launch(unsigned index){
     if(index==3)ok=ok&&app_faults==fault+1;
     irq_restore(irq);return ok;
 }
-int user_app_disk(const u8 *file,usize length,int nvme){
+int user_app_disk(const u8 *file,usize length,unsigned transport){
     if(!scheduler_stats().ticks)return 0;
     u64 irq=irq_save();
-    int ok=app_run_blob(file,length,nvme?"NVMEAPP.SPX":"DISKAPP.SPX",0)&&output_is(nvme?"LOADED FROM NVME SSD":"LOADED FROM SATA DISK");
+    int ok=app_run_blob(file,length,transport==DISK_USB?"USBAPP.SPX":transport==DISK_NVME?"NVMEAPP.SPX":"DISKAPP.SPX",0)&&output_is(transport==DISK_USB?"LOADED FROM USB MEDIA":transport==DISK_NVME?"LOADED FROM NVME SSD":"LOADED FROM SATA DISK");
     irq_restore(irq);return ok;
 }
 /* Real in-kernel format rejection tests before any allocation or execution. */

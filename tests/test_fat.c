@@ -26,6 +26,7 @@ int main(int argc,char**argv){
     assert(fat_mount(0,&v));assert(fat_list(&v,list)==2);
     u8 data[8192];usize length=0;
     assert(fat_read(&v,"MEDIA   TXT",data,sizeof(data),&length));
+    u32 clusters=0,extents=0;assert(fat_analyze(&v,"MEDIA   TXT",&clusters,&extents)&&clusters==2&&extents==2);
     assert(length>640&&!memcmp(data,"SPARROW SATA DATA MEDIA",23));
     assert(!fat_read(&v,"INVALID TXT",data,sizeof(data),&length));
     assert(!fat_read(&v,"MEDIA   TXT",data,511,&length));
@@ -34,5 +35,6 @@ int main(int argc,char**argv){
     for(mutation=1;mutation<=3;mutation++)assert(!fat_mount(0,&v));
     mutation=0;assert(fat_mount(0,&v));mutation=4;
     assert(!fat_read(&v,"MEDIA   TXT",data,sizeof(data),&length));
+    assert(!fat_analyze(&v,"MEDIA   TXT",&clusters,&extents));
     fclose(image);puts("PASS: FAT32 real fixture, root listing, fragmented chain, capacity, missing file, CRC/geometry failures, cyclic chain rejection");
 }
