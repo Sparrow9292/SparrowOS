@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.4.vdi' if disk_format=='vdi' else 'SparrowOS-0.4.img')
+disk=r/'build'/('SparrowOS-0.5.vdi' if disk_format=='vdi' else 'SparrowOS-0.5.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/desktop.ppm')}})
             wait_text(proc,serial,b'SPARROW: PHYS ALLOCATOR PASS',10)
             wait_text(proc,serial,b'SPARROW: IDT BREAKPOINT PASS',10)
-            for marker in (b'SPARROW: OWN GDT TSS PASS',b'SPARROW: IST STACK PASS',b'SPARROW: OWN CR3 ACTIVE',b'SPARROW: VM PROTECTION PASS',b'SPARROW: HARDWARE W-X PASS',b'SPARROW: SCHEDULER PASS'):
+            for marker in (b'SPARROW: OWN GDT TSS PASS',b'SPARROW: IST STACK PASS',b'SPARROW: OWN CR3 ACTIVE',b'SPARROW: VM PROTECTION PASS',b'SPARROW: HARDWARE W-X PASS',b'SPARROW: SCHEDULER PASS',b'SPARROW: USER ISOLATION PASS'):
                 wait_text(proc,serial,marker,10)
             registers=qmp(proc,{'execute':'human-monitor-command','arguments':{'command-line':'info registers'}})
             root=re.search(rb'OWN CR3 ROOT ([0-9A-F]+)',serial.read_bytes())
@@ -80,19 +80,19 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             wait_text(proc,serial,b'HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30',20)
             type_text(proc,'calc 12+30\n')
             wait_text(proc,serial,b'RESULT: 42',20)
-            type_text(proc,'mem\n');wait_text(proc,serial,b'LIVE ALLOCATIONS: 0',20)
+            type_text(proc,'mem\n');wait_text(proc,serial,b'LIVE ALLOCATIONS: 6',20)
             type_text(proc,'memtest\n');wait_text(proc,serial,b'PAGE ALLOCATOR SELF TEST: PASS',20)
             type_text(proc,'break\n');wait_text(proc,serial,b'BREAKPOINT RETURN: PASS',20)
             type_text(proc,'vmtest\n');wait_text(proc,serial,b'VIRTUAL MEMORY SELF TEST: PASS',20)
             type_text(proc,'isttest\n');wait_text(proc,serial,b'EXCEPTION STACK TEST: PASS',20)
             type_text(proc,'vm\n');wait_text(proc,serial,b'RO / NX / ABSENT FAULTS: 2 / 2 / 2',20)
-            wait_text(proc,serial,b'STACK GUARD FAULTS: 12',20)
+            wait_text(proc,serial,b'STACK GUARD FAULTS: 14',20)
             type_text(proc,'mem\n')
             deadline=time.monotonic()+15
-            while serial.read_bytes().count(b'LIVE ALLOCATIONS: 0')<2:
+            while serial.read_bytes().count(b'LIVE ALLOCATIONS: 6')<2:
                 if time.monotonic()>deadline:raise RuntimeError('Second memory check missing')
                 time.sleep(.1)
-            print('PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and six stack guards, recovered, returned from alternate stack',flush=True)
+            print('PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack',flush=True)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/terminal.ppm')}})
             print('PASS: live kernel accepts keyboard input and computes 12+30=42',flush=True)
             key(proc,'f3');wait_text(proc,serial,b'VIEW 2',15)
@@ -109,6 +109,16 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             for marker in (rb'TIMER TICKS: ([0-9]+)', rb'CONTEXT SWITCHES: ([0-9]+)',rb'WORKER A: ([0-9]+)',rb'WORKER B: ([0-9]+)'):
                 match=re.search(marker,data);assert match and int(match.group(1))>0,marker
             print('PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test',flush=True)
+            type_text(proc,'usertest\n');wait_text(proc,serial,b'USER ISOLATION TEST: PASS',25)
+            type_text(proc,'users\n')
+            for marker in (b'USER RUNS: 10',b'SYSTEM CALLS: 28',b'KERNEL READS DENIED: 6',b'USER FAULTS CONTAINED: 4'):
+                wait_text(proc,serial,marker,20)
+            data=serial.read_bytes()
+            a=re.search(rb'PID 1 MARKER: ([0-9]+)',data);b=re.search(rb'PID 2 MARKER: ([0-9]+)',data)
+            assert a and b and int(a.group(1))==514 and int(b.group(1))==2052
+            key(proc,'f5');wait_text(proc,serial,b'VIEW 4',15)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/users.ppm')}})
+            print('PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

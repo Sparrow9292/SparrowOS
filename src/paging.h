@@ -7,4 +7,12 @@ int vm_selftest(void);
 int vm_registers_verify(void);
 int vm_handle_fault(u64 *rip,u64 error,u64 addr);
 VmStats vm_stats(void);
+#define USER_CODE 0x0000200000200000ULL
+#define USER_DATA (USER_CODE+4096ULL)
+#define USER_STACK (USER_CODE+4*4096ULL)
+#define USER_STACK_TOP (USER_STACK+4096ULL)
+typedef struct {u64 cr3,code_phys,data_phys,stack_phys;} UserSpace;
+int vm_user_create(UserSpace *out,const u8 *program,usize length);
+int vm_user_read_marker(const UserSpace *space,u64 *value);
+
 #endif

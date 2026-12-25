@@ -158,6 +158,8 @@ isr_common:
     mov %rsp,%rbx
     and $-16,%rsp
     call exception_dispatch
+    test %eax,%eax
+    jnz user_return_kernel
     mov %rbx,%rsp
     popq %r15
     popq %r14

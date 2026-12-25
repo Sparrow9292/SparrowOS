@@ -3,6 +3,7 @@
 #include "paging.h"
 #include "gdt.h"
 #include "scheduler.h"
+#include "user.h"
 typedef struct __attribute__((packed)) {
     u16 offset_lo,selector;u8 ist,type;u16 offset_mid;u32 offset_hi,reserved;
 } Gate;
@@ -11,7 +12,7 @@ typedef struct {u64 vector,error,rip,cs,rflags;} ExceptionFrame;
 static Gate idt[256] __attribute__((aligned(16)));
 static volatile u64 break_count,ist_count;
 extern const int isr_offsets[32];
-extern const char isr_base[],isr_unexpected[],isr_ist_test[],timer_irq_entry[],isr_spurious7[],isr_spurious15[];
+extern const char isr_base[],isr_unexpected[],isr_ist_test[],timer_irq_entry[],isr_spurious7[],isr_spurious15[],user_syscall_entry[];
 static void gate(unsigned i,u64 ptr,u16 cs,unsigned ist){
     idt[i]=(Gate){(u16)ptr,cs,(u8)ist,0x8e,(u16)(ptr>>16),(u32)(ptr>>32),0};
 }
@@ -23,15 +24,18 @@ void exceptions_init(void){
     gate(32,(u64)timer_irq_entry,cs,0);
     gate(39,(u64)isr_spurious7,cs,0);
     gate(47,(u64)isr_spurious15,cs,0);
+    gate(129,(u64)user_syscall_entry,cs,0);idt[129].type=0xee; /* callable from CPL3 */
     Idtr ptr={sizeof(idt)-1,(u64)idt};
     __asm__ volatile("lidt %0"::"m"(ptr):"memory");
 }
-void exception_dispatch(ExceptionFrame *f){
-    if(f->vector==39||f->vector==47){scheduler_spurious((unsigned)f->vector);return;}
-    if(f->vector==3){break_count++;return;}
-    if(f->vector==128&&gdt_on_ist1(f)){ist_count++;return;}
+int exception_dispatch(ExceptionFrame *f){
+    if((f->cs&3)==3){u64 addr=0;if(f->vector==14)__asm__ volatile("mov %%cr2,%0":"=r"(addr));return user_exception(f->vector,f->error,&f->rip,f->cs,addr);}
+    if(f->vector==39||f->vector==47){scheduler_spurious((unsigned)f->vector);return 0;}
+    if(f->vector==3){break_count++;return 0;}
+    if(f->vector==128&&gdt_on_ist1(f)){ist_count++;return 0;}
     u64 cr2=0;
-    if(f->vector==14){__asm__ volatile("mov %%cr2,%0":"=r"(cr2));if(vm_handle_fault(&f->rip,f->error,cr2))return;}
+    if(f->vector==14)__asm__ volatile("mov %%cr2,%0":"=r"(cr2));
+    if(f->vector==14&&vm_handle_fault(&f->rip,f->error,cr2))return 0;
     kernel_exception(f->vector,f->error,f->rip,cr2);
 }
 void exceptions_break_test(void){__asm__ volatile("int3":::"memory");}

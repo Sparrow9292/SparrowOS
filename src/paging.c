@@ -104,7 +104,7 @@ int vm_init(const BootInfo *info){
     /* Ensure table storage itself is writable and non-executable in the new map. */
     u64 *pool_entry=leaf((u64)pool,0);
     if(!pool_entry||!(*pool_entry&P)||!(*pool_entry&W)||!(*pool_entry&NX))return 0;
-    for(unsigned i=0;i<4+WORKER_COUNT;i++){u64 guard=i<4?gdt_guard_address(i):scheduler_guard_address(i-4);if(!guard||(guard&4095)||!unmap_page(guard))return 0;}
+    for(unsigned i=0;i<5+WORKER_COUNT;i++){u64 guard=i<5?gdt_guard_address(i):scheduler_guard_address(i-5);if(!guard||(guard&4095)||!unmap_page(guard))return 0;}
     /* Drop inherited global translations; enforce supervisor write protection and NX. */
     wrmsr(0xc0000080u,rdmsr(0xc0000080u)|(1ULL<<11));
     __asm__ volatile("mov %%cr0,%0":"=r"(cr0));cr0|=1ULL<<16;
@@ -157,8 +157,8 @@ int vm_selftest(void){
     if(!arm(3,ALIAS,(u64)vm_read_fault,(u64)vm_read_resume,0))ok=0;
     if(!vm_probe_read((void*)ALIAS)||armed||stats.absent_faults!=before+1)ok=0;
     armed=0;
-    for(unsigned i=0;i<4+WORKER_COUNT;i++){
-        u64 guard=i<4?gdt_guard_address(i):scheduler_guard_address(i-4);before=stats.guard_faults;
+    for(unsigned i=0;i<5+WORKER_COUNT;i++){
+        u64 guard=i<5?gdt_guard_address(i):scheduler_guard_address(i-5);before=stats.guard_faults;
         if(!arm(4,guard,(u64)vm_read_fault,(u64)vm_read_resume,0))ok=0;
         if(!vm_probe_read((void*)guard)||armed||stats.guard_faults!=before+1)ok=0;
         armed=0;
@@ -167,4 +167,51 @@ int vm_selftest(void){
 }
 VmStats vm_stats(void){
     stats.root=active?(u64)root:0;stats.tables=used;stats.mapped_pages=mapped;return stats;
+}
+
+/* Each process has its own top-level table and a dedicated user PML4 slot.
+ * Shared kernel entries retain their supervisor-only permissions. */
+static int user_page(u64 *u_root,u64 va,u64 pa,u64 flags){
+    if((va&4095)||(pa&~ADDR)||((va>>39)!=(USER_CODE>>39))||((flags&W)&&!(flags&NX)))return 0;
+    u64*t=u_root;
+    for(int shift=39;shift>=21;shift-=9){
+        unsigned i=(va>>shift)&511;
+        if(!(t[i]&P)){
+            u64*next=new_table();if(!next)return 0;
+            t[i]=(u64)next|P|W|4;
+        }else if(!(t[i]&4))return 0;
+        t=(u64*)(t[i]&ADDR);
+    }
+    u64*e=&t[(va>>12)&511];if(*e&P)return 0;
+    *e=pa|flags|P|4;return 1;
+}
+static int user_load(u64 pa,const u8 *src,usize n){
+    if(n>4096||!map_page(ALIAS,pa,W|NX))return 0;
+    volatile u8*d=(volatile u8*)ALIAS;
+    for(usize i=0;i<4096;i++)d[i]=i<n?src[i]:0;
+    return unmap_page(ALIAS);
+}
+int vm_user_create(UserSpace *out,const u8*program,usize length){
+    if(!out||!program||!length||length>4096||!vm_registers_verify())return 0;
+    if((*root)[(USER_CODE>>39)&511]&P)return 0;
+    unsigned checkpoint=used;
+    u64 *u_root=new_table();if(!u_root)return 0;
+    for(unsigned i=0;i<512;i++)u_root[i]=(*root)[i];
+    u64 code=phys_alloc(1),data=phys_alloc(1),stack=phys_alloc(1);
+    /* Temporarily map each page into the supervisor-only scratch slot for initialization. */
+    if(code&&data&&stack&&user_load(code,program,length)&&user_load(data,0,0)&&user_load(stack,0,0)&&
+        user_page(u_root,USER_CODE,code,0)&&user_page(u_root,USER_DATA,data,W|NX)&&user_page(u_root,USER_STACK,stack,W|NX)){
+        *out=(UserSpace){(u64)u_root,code,data,stack};return 1;
+    }
+    /* No root has been activated; all its private tables can be discarded. Scratch alias already exists from self-test. */
+    if(code)phys_free(code,1);
+    if(data)phys_free(data,1);
+    if(stack)phys_free(stack,1);
+    used=checkpoint;return 0;
+}
+int vm_user_read_marker(const UserSpace*space,u64*value){
+    if(!space||!space->cr3||!space->data_phys||!value||!vm_registers_verify())return 0;
+    if(!map_page(ALIAS,space->data_phys,NX))return 0;
+    *value=*(volatile const u64*)ALIAS;
+    return unmap_page(ALIAS);
 }
