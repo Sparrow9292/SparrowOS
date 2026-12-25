@@ -213,29 +213,46 @@ static void user_info(void){
         copy(line,i?"PID 2 MARKER: ":"PID 1 MARKER: ",72);number(n,q.markers[i]);append(line,n,72);logline(line);
     }
 }
+static void process_info(void){
+    UserStats q=user_stats();char line[72],n[24];
+    copy(line,"PROCESSES CREATED: ",72);number(n,q.created);append(line,n,72);logline(line);
+    copy(line,"PROCESSES REAPED: ",72);number(n,q.reaped);append(line,n,72);logline(line);
+    copy(line,"READY JOBS: ",72);number(n,q.live);append(line,n,72);logline(line);
+    copy(line,"CANCELLED JOBS: ",72);number(n,q.cancelled);append(line,n,72);logline(line);
+    copy(line,"LIFECYCLE PASSES: ",72);number(n,q.cycles);append(line,n,72);logline(line);
+}
+static void process_command(char action){
+    u64 pid=0;char line[72],n[24];
+    if(action=='t'){logline(user_lifecycle_test()?"PROCESS LIFECYCLE TEST: PASS":"PROCESS LIFECYCLE TEST: FAIL (REQUIRES EMPTY JOB QUEUE)");return;}
+    if(action=='n'){pid=user_spawn();copy(line,"CREATED PID: ",72);}
+    else if(action=='r'){pid=user_run_next();copy(line,"RAN AND REAPED PID: ",72);}
+    else{pid=user_stop_next();copy(line,"CANCELLED PID: ",72);}
+    if(!pid){logline("NO JOB AVAILABLE OR JOB LIMIT REACHED");return;}
+    number(n,pid);append(line,n,72);logline(line);
+}
 static void draw_users(void){
     const int w=hw.width,h=hw.height,small=w<800,m=small?16:32,y=small?78:94;
     UserStats q=user_stats();char line[72],n[24];int cw=(w-2*m-48)/3;
     box(m,y-4,w-2*m,h-y-54,panel);
-    text(m+16,y+15,"USER PROCESS LAB",2,ink);
-    text(m+16,y+43,"CPL3 / SEPARATE ADDRESS SPACES / SCALAR SYSTEM CALLS",1,teal);
-    number(n,q.runs);card(m+16,y+62,cw,84,"USER RUNS",n,"REAL RING 3");
-    number(n,q.syscalls);card(m+24+cw,y+62,cw,84,"SYSTEM CALLS",n,"INT 81 ABI");
-    number(n,q.denied_reads);card(m+32+2*cw,y+62,cw,84,"KERNEL READS DENIED",n,"HARDWARE #PF");
-    int rows=y+171;
-    text(m+16,rows,"INDEPENDENT TEST ADDRESS SPACES",1,muted);
-    for(unsigned i=0;i<2;i++){
-        int ry=rows+22+i*82;box(m+16,ry,w-2*m-32,72,0x102337);
-        text(m+26,ry+9,i?"PID 2 / TEST B":"PID 1 / TEST A",2,ink);
-        copy(line,"CR3: ",72);hex(n,q.roots[i]);append(line,n,72);text(m+26,ry+35,line,1,muted);
-        copy(line,"PRIVATE DATA: ",72);number(n,q.markers[i]);append(line,n,72);text(m+400,ry+15,line,1,teal);
-        copy(line,"LAST EXIT: ",72);number(n,q.last_status[i]);append(line,n,72);text(m+400,ry+35,line,1,ink);
+    text(m+16,y+15,"USER PROCESS MANAGER",2,ink);
+    text(m+16,y+43,"CPL3 / ISOLATED MEMORY / DYNAMIC LIFECYCLE",1,teal);
+    number(n,q.created);card(m+16,y+62,cw,84,"CREATED",n,"DYNAMIC JOBS");
+    number(n,q.reaped);card(m+24+cw,y+62,cw,84,"REAPED",n,"PAGES + TABLES FREED");
+    number(n,q.live);card(m+32+2*cw,y+62,cw,84,"READY JOBS",n,"6 JOB SLOTS");
+    int rows=y+165;
+    text(m+16,rows,"JOB QUEUE  /  N NEW    R RUN + REAP    S CANCEL    T STRESS TEST",1,muted);
+    for(unsigned i=0;i<6;i++){
+        int x=m+16+(i%3)*(cw+8),ry=rows+22+(i/3)*58;
+        box(x,ry,cw,48,0x102337);
+        copy(line,q.pid[i]?"READY  PID ":"EMPTY SLOT ",72);number(n,q.pid[i]?q.pid[i]:i+1);append(line,n,72);
+        text(x+10,ry+16,line,1,q.pid[i]?teal:muted);
     }
-    copy(line,"USER FAULTS CONTAINED: ",72);number(n,q.contained_faults);append(line,n,72);text(m+16,rows+199,line,1,teal);
-    copy(line,"UNKNOWN CALLS REJECTED: ",72);number(n,q.unknown_calls);append(line,n,72);text(m+16,rows+221,line,1,teal);
-    text(m+16,rows+250,user_ok?"[ PASS ] USER ISOLATION / FAULT CONTAINMENT":"[ FAIL ] USER TEST",1,user_ok?teal:0xffaaaa);
-    text(m+16,rows+270,"F2: USERS / USERTEST. BUILT-IN BOUNDED TEST PROGRAMS ONLY.",1,muted);
-    text(m+16,rows+290,"USER TASK PREEMPTION AND EXTERNAL APP LOADING: PLANNED.",1,muted);
+    copy(line,"LAST REAPED PID: ",72);number(n,q.last_pid);append(line,n,72);append(line,"   EXIT: ",72);number(n,q.last_exit);append(line,n,72);text(m+16,rows+148,line,1,ink);
+    copy(line,"LIFECYCLE PASSES: ",72);number(n,q.cycles);append(line,n,72);append(line,"   CANCELLED: ",72);number(n,q.cancelled);append(line,n,72);text(m+16,rows+170,line,1,teal);
+    copy(line,"RING 3 RUNS: ",72);number(n,q.runs);append(line,n,72);append(line,"   FAULTS CONTAINED: ",72);number(n,q.contained_faults);append(line,n,72);text(m+16,rows+192,line,1,teal);
+    text(m+16,rows+219,q.lifecycle_ok?"[ PASS ] 128 CREATE / RUN / REAP CYCLES; NO LEAKS":"[ PENDING / FAIL ] LIFECYCLE TEST",1,q.lifecycle_ok?teal:0xffaaaa);
+    text(m+16,rows+239,user_ok?"[ PASS ] PRIVATE ADDRESS SPACES / HARDWARE ISOLATION":"[ FAIL ] ISOLATION",1,user_ok?teal:0xffaaaa);
+    text(m+16,rows+259,"BUILT-IN TEST JOBS ONLY. USER PREEMPTION: PLANNED.",1,muted);
 }
 static void draw(void){
     if(!hw.frame)return;
@@ -247,7 +264,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.5  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.6  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS"};
     for(unsigned i=0;i<5;i++){int tx=m+(int)i*(small?126:154);box(tx,h-33,small?118:144,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -314,7 +331,7 @@ static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)|
 }
 static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
-    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM / F4 TASKS / F5 USERS");}
+    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM / F4 TASKS / F5 USERS");}
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
     else if(eq(cmd,"mem"))memory_info();
     else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
@@ -327,6 +344,11 @@ static void execute(void){
     else if(eq(cmd,"taskpause")){scheduler_workers(0);logline("WORKERS PAUSED");}
     else if(eq(cmd,"taskresume")){scheduler_workers(1);logline("WORKERS RESUMED");}
     else if(eq(cmd,"users"))user_info();
+    else if(eq(cmd,"procs"))process_info();
+    else if(eq(cmd,"procnew"))process_command('n');
+    else if(eq(cmd,"procrun"))process_command('r');
+    else if(eq(cmd,"procstop"))process_command('s');
+    else if(eq(cmd,"proctest"))process_command('t');
     else if(eq(cmd,"usertest")){user_ok=user_selftest();logline(user_ok?"USER ISOLATION TEST: PASS":"USER ISOLATION TEST: FAIL");}
     else if(eq(cmd,"gpfaulttest"))exceptions_gp_test();
     else if(eq(cmd,"faulttest"))exceptions_fatal_test();
@@ -352,12 +374,12 @@ static void scan(u8 k){
     if(k==0xe0){e0=1;return;}if(e0){e0=0;return;}
     if(k==42||k==54){shift_down=1;return;}if(k==170||k==182){shift_down=0;return;}if(k&0x80)return;
     if(k>=59&&k<=63){view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
-    char c=keys[k];if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(shift_down&&c=='=')c='+';if(c)keychar(c);
+    char c=keys[k];if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';if(c)keychar(c);
 }
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.5\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.6\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -380,11 +402,13 @@ void kernel_main(const BootInfo *info){
     user_ok=user_init()&&user_selftest();
     serial(user_ok?"SPARROW: USER ISOLATION PASS\n":"SPARROW: USER ISOLATION FAIL\n");
     if(!user_ok){UserStats u=user_stats();diagnostic_line("RUNS: ",u.runs);diagnostic_line("SYSCALLS: ",u.syscalls);diagnostic_line("DENIED: ",u.denied_reads);diagnostic_line("CONTAINED: ",u.contained_faults);diagnostic_line("PID1 STATUS: ",u.last_status[0]);diagnostic_line("PID2 STATUS: ",u.last_status[1]);for(;;)__asm__ volatile("cli; hlt");}
+    if(!user_lifecycle_test()){serial("SPARROW: PROCESS LIFECYCLE FAIL\n");for(;;)__asm__ volatile("cli; hlt");}
+    serial("SPARROW: PROCESS LIFECYCLE PASS\n");
     scheduler_init();serial("SPARROW: ENABLING PIT IRQ0\n");scheduler_start();
     sched_ok=scheduler_selftest();
     serial(sched_ok?"SPARROW: SCHEDULER PASS\n":"SPARROW: SCHEDULER FAIL\n");
     if(!sched_ok){for(;;)__asm__ volatile("cli; hlt");}
-    logline("SPARROW OS 0.5 / NATIVE X86-64");
+    logline("SPARROW OS 0.6 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){

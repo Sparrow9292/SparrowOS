@@ -57,6 +57,19 @@
 
 [Отчёт тестирования версии 0.5](v0.5/TEST_REPORT.txt)
 
+## v0.6
+- [desktop-intel.png](v0.6/desktop-intel.png)
+- [terminal-intel.png](v0.6/terminal-intel.png)
+- [system-intel.png](v0.6/system-intel.png)
+- [tasks-intel.png](v0.6/tasks-intel.png)
+- [tasks-paused-intel.png](v0.6/tasks-paused-intel.png)
+- [jobs-ready-intel.png](v0.6/jobs-ready-intel.png)
+- [lifecycle-intel.png](v0.6/lifecycle-intel.png)
+- [lifecycle-amd.png](v0.6/lifecycle-amd.png)
+- [panic-intel.png](v0.6/panic-intel.png)
+
+[Отчёт тестирования версии 0.6](v0.6/TEST_REPORT.txt)
+
 ## Отдельная демонстрация интерфейса
 Макет 0.2.1 не является ОС.
 [Макет HTML](../../interface/Sparrow_OS_Mockup.html)

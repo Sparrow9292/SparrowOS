@@ -11,8 +11,9 @@ VmStats vm_stats(void);
 #define USER_DATA (USER_CODE+4096ULL)
 #define USER_STACK (USER_CODE+4*4096ULL)
 #define USER_STACK_TOP (USER_STACK+4096ULL)
-typedef struct {u64 cr3,code_phys,data_phys,stack_phys;} UserSpace;
+typedef struct {u64 cr3,code_phys,data_phys,stack_phys,tables[3];} UserSpace;
 int vm_user_create(UserSpace *out,const u8 *program,usize length);
+int vm_user_destroy(UserSpace *space);
 int vm_user_read_marker(const UserSpace *space,u64 *value);
 
 #endif

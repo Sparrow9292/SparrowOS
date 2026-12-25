@@ -16,6 +16,7 @@
 static u64 pool[MAX_TABLES][512] __attribute__((aligned(4096)));
 static u64 (*root)[512];
 static unsigned used;
+static u8 table_live[MAX_TABLES];
 static u64 mapped;
 static int active;
 static volatile unsigned armed;
@@ -29,7 +30,18 @@ static u64 round_page(u64 n){return (n+4095)&~4095ULL;}
 static int lower_canonical(u64 n){return n<0x0000800000000000ULL;}
 static u64 *new_table(void){
     if(used==MAX_TABLES||((u64)pool&4095))return 0;
-    u64 *t=pool[used++];for(unsigned i=0;i<512;i++)t[i]=0;return t;
+    for(unsigned j=0;j<MAX_TABLES;j++)if(!table_live[j]){
+        table_live[j]=1;used++;u64 *t=pool[j];
+        for(unsigned i=0;i<512;i++)t[i]=0;
+        return t;
+    }
+    return 0;
+}
+static void release_table(u64 *t){
+    for(unsigned j=0;j<MAX_TABLES;j++)if(t==pool[j]&&table_live[j]){
+        for(unsigned i=0;i<512;i++)t[i]=0;
+        table_live[j]=0;used--;return;
+    }
 }
 static u64 *leaf(u64 va,int create){
     if(!root||!lower_canonical(va))return 0;
@@ -95,7 +107,7 @@ int vm_init(const BootInfo *info){
     cpuid(0x80000000u,&a,&b,&c,&d);if(a<0x80000001u)return 0;
     cpuid(0x80000001u,&a,&b,&c,&d);if(!(d&(1u<<20)))return 0; /* NX required */
     __asm__ volatile("mov %%cr4,%0":"=r"(cr4));if(cr4&(1ULL<<12))return 0; /* no five-level paging yet */
-    used=0;mapped=0;active=0;root=(u64(*)[512])new_table();
+    used=0;for(unsigned i=0;i<MAX_TABLES;i++)table_live[i]=0;mapped=0;active=0;root=(u64(*)[512])new_table();
     if(!root||!map_image(info->image_base,info->image_bytes))return 0;
     if(info->frame){
         u64 base=info->frame&~4095ULL,len=(u64)info->pitch*info->height*4+(info->frame&4095);
@@ -171,43 +183,48 @@ VmStats vm_stats(void){
 
 /* Each process has its own top-level table and a dedicated user PML4 slot.
  * Shared kernel entries retain their supervisor-only permissions. */
-static int user_page(u64 *u_root,u64 va,u64 pa,u64 flags){
-    if((va&4095)||(pa&~ADDR)||((va>>39)!=(USER_CODE>>39))||((flags&W)&&!(flags&NX)))return 0;
-    u64*t=u_root;
-    for(int shift=39;shift>=21;shift-=9){
-        unsigned i=(va>>shift)&511;
-        if(!(t[i]&P)){
-            u64*next=new_table();if(!next)return 0;
-            t[i]=(u64)next|P|W|4;
-        }else if(!(t[i]&4))return 0;
-        t=(u64*)(t[i]&ADDR);
-    }
-    u64*e=&t[(va>>12)&511];if(*e&P)return 0;
-    *e=pa|flags|P|4;return 1;
-}
 static int user_load(u64 pa,const u8 *src,usize n){
     if(n>4096||!map_page(ALIAS,pa,W|NX))return 0;
     volatile u8*d=(volatile u8*)ALIAS;
     for(usize i=0;i<4096;i++)d[i]=i<n?src[i]:0;
     return unmap_page(ALIAS);
 }
+/* Exactly four private tables per process. All user pages fit one PT.
+ * Kernel mappings, including the already-built supervisor scratch path, are shared. */
 int vm_user_create(UserSpace *out,const u8*program,usize length){
-    if(!out||!program||!length||length>4096||!vm_registers_verify())return 0;
-    if((*root)[(USER_CODE>>39)&511]&P)return 0;
-    unsigned checkpoint=used;
-    u64 *u_root=new_table();if(!u_root)return 0;
-    for(unsigned i=0;i<512;i++)u_root[i]=(*root)[i];
-    u64 code=phys_alloc(1),data=phys_alloc(1),stack=phys_alloc(1);
-    /* Temporarily map each page into the supervisor-only scratch slot for initialization. */
-    if(code&&data&&stack&&user_load(code,program,length)&&user_load(data,0,0)&&user_load(stack,0,0)&&
-        user_page(u_root,USER_CODE,code,0)&&user_page(u_root,USER_DATA,data,W|NX)&&user_page(u_root,USER_STACK,stack,W|NX)){
-        *out=(UserSpace){(u64)u_root,code,data,stack};return 1;
-    }
-    /* No root has been activated; all its private tables can be discarded. Scratch alias already exists from self-test. */
-    if(code)phys_free(code,1);
-    if(data)phys_free(data,1);
-    if(stack)phys_free(stack,1);
-    used=checkpoint;return 0;
+    if(!out||out->cr3||!program||!length||length>4096||!vm_registers_verify())return 0;
+    unsigned a=(USER_CODE>>39)&511,b=(USER_CODE>>30)&511,c=(USER_CODE>>21)&511;
+    if((*root)[a]&P||!leaf(ALIAS,0)||(*leaf(ALIAS,0)&P))return 0;
+    u64*t[4]={0};u64 code=0,data=0,stack=0;
+    for(unsigned i=0;i<4;i++){t[i]=new_table();if(!t[i])goto fail;}
+    code=phys_alloc(1);data=phys_alloc(1);stack=phys_alloc(1);
+    if(!code||!data||!stack||!user_load(code,program,length)||!user_load(data,0,0)||!user_load(stack,0,0))goto fail;
+    for(unsigned i=0;i<512;i++)t[0][i]=(*root)[i];
+    t[0][a]=(u64)t[1]|P|W|4;t[1][b]=(u64)t[2]|P|W|4;t[2][c]=(u64)t[3]|P|W|4;
+    t[3][(USER_CODE>>12)&511]=code|P|4;
+    t[3][(USER_DATA>>12)&511]=data|P|W|NX|4;
+    t[3][(USER_STACK>>12)&511]=stack|P|W|NX|4;
+    *out=(UserSpace){(u64)t[0],code,data,stack,{(u64)t[1],(u64)t[2],(u64)t[3]}};
+    return 1;
+fail:
+    if(code){user_load(code,0,0);phys_free(code,1);}
+    if(data){user_load(data,0,0);phys_free(data,1);}
+    if(stack){user_load(stack,0,0);phys_free(stack,1);}
+    for(unsigned i=0;i<4;i++)if(t[i])release_table(t[i]);
+    return 0;
+}
+int vm_user_destroy(UserSpace *s){
+    if(!s||!s->cr3||!vm_registers_verify()||s->cr3==(u64)root)return 0;
+    /* Current CR3 is the kernel root. PCID and global user mappings aren't used.
+     * Never traverse or free shared supervisor tables. Unlink the private branch first. */
+    u64*pr=(u64*)s->cr3;
+    pr[(USER_CODE>>39)&511]=0;
+    u64 pages[3]={s->code_phys,s->data_phys,s->stack_phys};
+    for(unsigned i=0;i<3;i++)if(!user_load(pages[i],0,0))return 0;
+    for(unsigned i=0;i<3;i++)if(!phys_free(pages[i],1))return 0;
+    for(unsigned i=0;i<3;i++)release_table((u64*)s->tables[i]);
+    release_table(pr);
+    *s=(UserSpace){0};return 1;
 }
 int vm_user_read_marker(const UserSpace*space,u64*value){
     if(!space||!space->cr3||!space->data_phys||!value||!vm_registers_verify())return 0;

@@ -1,0 +1,26 @@
+Sparrow OS 0.6 — developer preview test report
+External QEMU/OVMF, TCG, one CPU, no physical disks.
+
+AMD qemu64 / 256 MiB / RAW:
+PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
+PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
+PASS: live kernel accepts keyboard input and computes 12+30=42
+PASS: keyboard scan-code path changes system view
+PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
+PASS: 272 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts
+PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued
+PASS: deliberate invalid opcode caught; diagnostic panic screen, no reboot
+
+Intel Nehalem / 512 MiB / VDI:
+PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
+PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
+PASS: live kernel accepts keyboard input and computes 12+30=42
+PASS: keyboard scan-code path changes system view
+PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
+PASS: 272 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts
+PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued
+PASS: deliberate general protection fault with hardware error code caught; diagnostic panic screen, no reboot
+
+Host allocator UBSan: four groups PASS. GPT/FAT/EFI validation PASS. RAW/VDI virtual contents identical. Two independent builds SHA-256 identical.
+Per virtual configuration: 272 dynamic jobs created and reaped; 13 cancelled; 2 full lifecycle tests; 6 permanent allocations remained; free page and table counts unchanged after each of 256 repeated cycles. Six ready slots enforced. User mode synchronous; not external application execution.
+RAW SHA-256: b3ab03affad0b64b192775acba97a7ee539e0175a365dca7ed94a31e287ec2ca

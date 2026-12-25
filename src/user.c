@@ -2,10 +2,11 @@
 #include "user.h"
 #include "paging.h"
 #include "exceptions.h"
+#include "memory.h"
 typedef struct {u64 root,ip,stack,pid,previous,probe,next,mode;} RunArgs;
 typedef struct {u64 r15,r14,r13,r12,r11,r10,r9,r8,rdi,rsi,rbp,rbx,rdx,rcx,rax,rip,cs,rflags,rsp,ss;} CallFrame;
 _Static_assert(sizeof(CallFrame)==160,"user interrupt frame");
-typedef struct {UserSpace space;u64 marker,status;} Process;
+typedef struct {UserSpace space;u64 marker,status,pid;} Process;
 extern const u8 user_program_start[],user_program_end[],user_kernel_fault[],user_kernel_resume[];
 extern u64 cpu_enter_user(const RunArgs *);
 u64 user_saved_rsp,user_saved_cr3;
@@ -14,21 +15,25 @@ static volatile u64 supervisor_probe=0x53504152524f5705ULL;
 static volatile unsigned active;
 static unsigned ready,current;
 static u64 runs,syscalls,denied,contained,unknown;
-static Process p[2];
+static Process p[USER_PROCESS_COUNT];
+static u64 next_pid=3,created,reaped,cancelled,live,peak,last_pid,last_exit,cycles;
+static int lifecycle_ok,broken;
 static inline u64 irq_save(void){u64 f;__asm__ volatile("pushfq; pop %0; cli":"=r"(f)::"memory");return f;}
 static inline void irq_restore(u64 f){if(f&(1ULL<<9))__asm__ volatile("sti":::"memory");}
 int user_init(void){
     usize n=(usize)(user_program_end-user_program_start);
-    if(!vm_user_create(&p[0].space,user_program_start,n)||!vm_user_create(&p[1].space,user_program_start,n))return 0;
+    if(!vm_user_create(&p[0].space,user_program_start,n))return 0;
+    if(!vm_user_create(&p[1].space,user_program_start,n)){vm_user_destroy(&p[0].space);return 0;}
+    p[0].pid=1;p[1].pid=2;
     if(p[0].space.cr3==p[1].space.cr3||p[0].space.data_phys==p[1].space.data_phys||
        p[0].space.stack_phys==p[1].space.stack_phys||p[0].space.code_phys==p[1].space.code_phys)return 0;
     ready=1;return 1;
 }
 static int run(unsigned i,u64 marker,unsigned mode){
-    if(!ready||active||i>=2)return 0;
+    if(!ready||active||i>=USER_PROCESS_COUNT||!p[i].pid)return 0;
     u64 observed=0;
     if(!vm_user_read_marker(&p[i].space,&observed)||observed!=p[i].marker)return 0;
-    RunArgs a={p[i].space.cr3,USER_CODE,USER_STACK_TOP,i+1,p[i].marker,(u64)&supervisor_probe,marker,mode};
+    RunArgs a={p[i].space.cr3,USER_CODE,USER_STACK_TOP,p[i].pid,p[i].marker,(u64)&supervisor_probe,marker,mode};
     current=i;user_status=255;active=1;runs++;
     u64 status=cpu_enter_user(&a);active=0;p[i].status=status;
     if(!vm_registers_verify()||!vm_user_read_marker(&p[i].space,&observed))return 0;
@@ -56,7 +61,7 @@ int user_syscall_dispatch(CallFrame*f){
         user_status=255;return 1;
     }
     syscalls++;
-    if(f->rax==0)f->rax=current+1;
+    if(f->rax==0)f->rax=p[current].pid;
     else if(f->rax==1)f->rax=f->rdi+f->rsi;
     else if(f->rax==2){user_status=f->rdi;return 1;}
     else{unknown++;f->rax=(u64)-38LL;}
@@ -69,7 +74,94 @@ int user_exception(u64 vector,u64 error,u64*rip,u64 cs,u64 address){
     }
     contained++;user_status=128+vector;return 1;
 }
+/* The first two slots are persistent diagnostic address spaces. The remaining
+ * six hold separately allocated, finite user jobs with monotonic process IDs.
+ * Calls below run with IRQs masked; no arbitrary process executes in this build. */
+static unsigned spawn(void){
+    if(!ready||broken||active||next_pid==~0ULL)return USER_PROCESS_COUNT;
+    for(unsigned i=2;i<USER_PROCESS_COUNT;i++)if(!p[i].pid){
+        if(!vm_user_create(&p[i].space,user_program_start,(usize)(user_program_end-user_program_start)))break;
+        p[i].pid=next_pid++;created++;live++;if(live>peak)peak=live;
+        return i;
+    }
+    return USER_PROCESS_COUNT;
+}
+static int reap(unsigned i,int cancel){
+    if(i<2||i>=USER_PROCESS_COUNT||!p[i].pid||active||broken)return 0;
+    u64 pid=p[i].pid,status=p[i].status;
+    if(!vm_user_destroy(&p[i].space)){broken=1;return 0;}
+    p[i]=(Process){0};live--;reaped++;if(cancel)cancelled++;
+    last_pid=pid;last_exit=cancel?125:status;return 1;
+}
+static unsigned first_job(void){
+    for(unsigned i=2;i<USER_PROCESS_COUNT;i++)if(p[i].pid)return i;
+    return USER_PROCESS_COUNT;
+}
+u64 user_spawn(void){
+    u64 irq=irq_save();unsigned i=spawn();u64 pid=i<USER_PROCESS_COUNT?p[i].pid:0;
+    irq_restore(irq);return pid;
+}
+u64 user_run_next(void){
+    u64 irq=irq_save();unsigned i=first_job();u64 pid=0;
+    if(i<USER_PROCESS_COUNT&&!broken){
+        pid=p[i].pid;int ok=run(i,pid^0x5151,0);if(!reap(i,0)||!ok)pid=0;
+    }
+    irq_restore(irq);return pid;
+}
+u64 user_stop_next(void){
+    u64 irq=irq_save();unsigned i=first_job();u64 pid=i<USER_PROCESS_COUNT?p[i].pid:0;
+    if(pid&&!reap(i,1))pid=0;
+    irq_restore(irq);return pid;
+}
+static int same_usage(PhysStats ph,VmStats vm){
+    PhysStats now=phys_stats();VmStats v=vm_stats();
+    return now.free_pages==ph.free_pages&&now.live_allocations==ph.live_allocations&&v.tables==vm.tables&&v.mapped_pages==vm.mapped_pages;
+}
+int user_lifecycle_test(void){
+    u64 irq=irq_save();int ok=0;
+    if(!ready||broken||active||live)goto done;
+    PhysStats ph=phys_stats();VmStats vm=vm_stats();
+    u64 before=created,old_reaped=reaped,old_cancel=cancelled,old_denied=denied,old_fault=contained;
+    u64 a=p[0].marker,b=p[1].marker,previous=0;
+    unsigned slots[6];
+    for(unsigned j=0;j<6;j++){
+        slots[j]=spawn();if(slots[j]>=USER_PROCESS_COUNT)goto cleanup;
+        unsigned i=slots[j];
+        if(p[i].pid<=previous)goto cleanup;
+        previous=p[i].pid;
+        for(unsigned k=0;k<j;k++){
+            Process *x=&p[i],*y=&p[slots[k]];
+            if(x->space.cr3==y->space.cr3||x->space.data_phys==y->space.data_phys||x->space.code_phys==y->space.code_phys||x->space.stack_phys==y->space.stack_phys)goto cleanup;
+        }
+    }
+    if(spawn()!=USER_PROCESS_COUNT||live!=6||phys_stats().live_allocations!=ph.live_allocations+18||vm_stats().tables!=vm.tables+24)goto cleanup;
+    unsigned i=slots[2];u64 old_root=p[i].space.cr3;
+    if(!run(i,0xdeadbeef,0)||!reap(i,0))goto cleanup;
+    unsigned fresh=spawn();
+    if(fresh!=i||p[fresh].pid<=previous||p[fresh].space.cr3!=old_root)goto cleanup;
+    u64 marker=1;
+    if(!vm_user_read_marker(&p[fresh].space,&marker)||marker)goto cleanup;
+    /* Non-LIFO release of all jobs; this exercises reuse of table holes. */
+    for(unsigned j=0;j<6;j++)if(!reap(slots[(j*5+2)%6],1))goto cleanup;
+    if(!same_usage(ph,vm))goto cleanup;
+    for(unsigned j=0;j<128;j++){
+        unsigned k=spawn();
+        if(k>=USER_PROCESS_COUNT||!run(k,j+1,j%3)||!reap(k,0)||!same_usage(ph,vm))goto cleanup;
+    }
+    if(created-before!=135||reaped-old_reaped!=135||cancelled-old_cancel!=6||denied-old_denied!=44||contained-old_fault!=85)goto cleanup;
+    u64 x=0,y=0;
+    if(!vm_user_read_marker(&p[0].space,&x)||!vm_user_read_marker(&p[1].space,&y)||x!=a||y!=b)goto cleanup;
+    cycles++;ok=1;
+cleanup:
+    if(!ok&&!broken)for(unsigned j=2;j<USER_PROCESS_COUNT;j++)if(p[j].pid&&!reap(j,1))break;
+done:
+    lifecycle_ok=ok;irq_restore(irq);return ok;
+}
 UserStats user_stats(void){
-    UserStats s={runs,syscalls,denied,contained,unknown,{p[0].marker,p[1].marker},{p[0].space.cr3,p[1].space.cr3},{p[0].status,p[1].status},(int)ready};
+    UserStats s={0};
+    s.runs=runs;s.syscalls=syscalls;s.denied_reads=denied;s.contained_faults=contained;s.unknown_calls=unknown;s.ready=ready;
+    for(unsigned i=0;i<2;i++){s.markers[i]=p[i].marker;s.roots[i]=p[i].space.cr3;s.last_status[i]=p[i].status;}
+    s.created=created;s.reaped=reaped;s.cancelled=cancelled;s.live=live;s.peak=peak;s.last_pid=last_pid;s.last_exit=last_exit;s.cycles=cycles;s.lifecycle_ok=lifecycle_ok;
+    for(unsigned i=2;i<USER_PROCESS_COUNT;i++)s.pid[i-2]=p[i].pid;
     return s;
 }
