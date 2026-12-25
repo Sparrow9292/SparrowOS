@@ -4,16 +4,16 @@ OBJDUMP = objdump
 OBJCOPY = objcopy
 BUILD = build
 FLAGS = -m64 -mno-red-zone -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-ident -fpie -fno-strict-aliasing -fno-builtin -mno-mmx -mno-sse -mno-sse2 -O2 -Wall -Wextra
-OBJS = $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/entry.o $(BUILD)/memory.o $(BUILD)/exceptions.o $(BUILD)/isr.o $(BUILD)/paging.o $(BUILD)/gdt.o $(BUILD)/cpu_entry.o $(BUILD)/scheduler.o $(BUILD)/timer_entry.o $(BUILD)/user.o $(BUILD)/user_entry.o $(BUILD)/app.o $(BUILD)/app_catalog.o $(BUILD)/disk.o $(BUILD)/fat.o
+OBJS = $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/entry.o $(BUILD)/memory.o $(BUILD)/exceptions.o $(BUILD)/isr.o $(BUILD)/paging.o $(BUILD)/gdt.o $(BUILD)/cpu_entry.o $(BUILD)/scheduler.o $(BUILD)/timer_entry.o $(BUILD)/user.o $(BUILD)/user_entry.o $(BUILD)/app.o $(BUILD)/app_catalog.o $(BUILD)/disk.o $(BUILD)/sata.o $(BUILD)/nvme.o $(BUILD)/pci.o $(BUILD)/fat.o
 .PHONY: all clean
-all: $(BUILD)/SparrowOS-0.10.img $(BUILD)/SparrowMedia-0.10.img
+all: $(BUILD)/SparrowOS-0.11.img $(BUILD)/SparrowMedia-0.11.img $(BUILD)/SparrowNvme-0.11.img
 $(BUILD):
 	mkdir -p $@
-$(BUILD)/%.o: src/%.c src/boot.h src/font.h src/dot_font.h src/memory.h src/exceptions.h src/paging.h src/gdt.h src/scheduler.h src/user.h src/app.h src/disk.h src/fat.h | $(BUILD)
+$(BUILD)/%.o: src/%.c src/boot.h src/font.h src/dot_font.h src/memory.h src/exceptions.h src/paging.h src/gdt.h src/scheduler.h src/user.h src/app.h src/disk.h src/fat.h src/pci.h | $(BUILD)
 	$(CC) $(FLAGS) -c $< -o $@
 $(BUILD)/%.o: src/%.S | $(BUILD)
 	$(CC) $(FLAGS) -c $< -o $@
-APP_FILES = $(addprefix $(BUILD)/,hello.spx calc.spx spin.spx fault.spx disk.spx)
+APP_FILES = $(addprefix $(BUILD)/,hello.spx calc.spx spin.spx fault.spx disk.spx nvme.spx)
 $(BUILD)/%.spx: apps/%.S tools/make_app.py | $(BUILD)
 	$(CC) -m64 -c $< -o $(BUILD)/app-$*.o
 	@if $(OBJDUMP) -r $(BUILD)/app-$*.o | grep -q R_X86_64_; then echo "SPX code must not contain relocations"; exit 1; fi
@@ -25,9 +25,11 @@ $(BUILD)/app_catalog.o: src/app_catalog.S $(APP_FILES) | $(BUILD)
 $(BUILD)/BOOTX64.EFI: $(OBJS)
 	@if $(OBJDUMP) -r $^ | grep -q GOTPCREL; then echo "Unsupported GOT-relative object relocation"; exit 1; fi
 	$(LD) -mi386pep --subsystem 10 --entry efi_main --image-base 0x100000 --enable-reloc-section --no-insert-timestamp --strip-all -o $@ $^
-$(BUILD)/SparrowOS-0.10.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(APP_FILES)
+$(BUILD)/SparrowOS-0.11.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(APP_FILES)
 	python3 tools/make_disk.py $< $@
-$(BUILD)/SparrowMedia-0.10.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(BUILD)/disk.spx
+$(BUILD)/SparrowMedia-0.11.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(BUILD)/disk.spx
 	python3 tools/make_disk.py $< $@ --media
+$(BUILD)/SparrowNvme-0.11.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(BUILD)/nvme.spx
+	python3 tools/make_disk.py $< $@ --nvme
 clean:
-	rm -f $(OBJS) $(APP_FILES) $(BUILD)/app-*.o $(BUILD)/app-*.code $(BUILD)/app-*.data $(BUILD)/BOOTX64.EFI $(BUILD)/SparrowOS-0.10.img $(BUILD)/SparrowMedia-0.10.img
+	rm -f $(OBJS) $(APP_FILES) $(BUILD)/app-*.o $(BUILD)/app-*.code $(BUILD)/app-*.data $(BUILD)/BOOTX64.EFI $(BUILD)/SparrowOS-0.11.img $(BUILD)/SparrowMedia-0.11.img $(BUILD)/SparrowNvme-0.11.img

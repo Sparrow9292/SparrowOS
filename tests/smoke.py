@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.10.vdi' if disk_format=='vdi' else 'SparrowOS-0.10.img')
+disk=r/'build'/('SparrowOS-0.11.vdi' if disk_format=='vdi' else 'SparrowOS-0.11.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -45,14 +45,20 @@ def type_text(proc,s):
         else:key(proc,c)
 with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
     t=pathlib.Path(tmp);v=t/'vars.fd';shutil.copyfile(vars_file,v);serial=t/'serial.log'
+    nvme_boot=os.environ.get('TEST_NVME_BOOT')=='1'
     args=[qemu,'-machine','q35','-accel','tcg','-m',ram,'-cpu',cpu,'-smp','1',
           '-drive',f'if=pflash,format=raw,readonly=on,file={firmware}',
           '-drive',f'if=pflash,format=raw,file={v}',
-          '-drive',f'if=none,id=bootdisk,format={disk_format},file={disk}',
-          '-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
-          '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.10.img"}',
-          '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
-          '-snapshot','-display','none','-vga','std','-net','none',
+          '-drive',f'if=none,id=bootdisk,format={disk_format},file={disk}']
+    if nvme_boot:
+        args+=['-device','nvme,drive=bootdisk,serial=SPARROW-NVME-BOOT,bootindex=1']
+    else:
+        args+=['-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
+               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.11.img"}',
+               '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
+               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.11.img"}',
+               '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST']
+    args+=['-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
     if os.environ.get('QEMU_DATA'):args.extend(['-L',os.environ['QEMU_DATA']])
     out=r/'build/qemu.log'
@@ -61,12 +67,25 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
         try:
             read_obj(proc,15);qmp(proc,{'execute':'qmp_capabilities'})
             wait_text(proc,serial,b'SPARROW: DESKTOP READY',100)
+            if nvme_boot:
+                for marker in (b'SPARROW: BLOCK DRIVERS READY',b'BLOCK DEVICES: 1',b'DISK 1 NVME SSD / GPT FAT32',b'SPARROW: USER PREEMPTION PASS'):
+                    wait_text(proc,serial,marker,15)
+                key(proc,'f7');wait_text(proc,serial,b'VIEW 6',15)
+                qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/nvme-boot.ppm')}})
+                key(proc,'f2');type_text(proc,'disks\n');time.sleep(.4)
+                data=serial.read_bytes()
+                amounts=re.findall(rb'SECTORS: [0-9]+   READS: ([0-9]+)',data)
+                assert len(amounts)>=2 and int(amounts[-1])>int(amounts[0])>=34,amounts
+                key(proc,'f6');key(proc,'h');wait_text(proc,serial,b'APP OUTPUT: HELLO FROM SPARROW APP',20)
+                (r/'build/serial-nvme-boot.log').write_bytes(serial.read_bytes())
+                print('PASS: UEFI boot from NVMe only, native NVMe GPT/FAT32 after ExitBootServices, root directory and CPL3 SPX application',flush=True)
+                raise SystemExit(0)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/desktop.ppm')}})
             wait_text(proc,serial,b'SPARROW: PHYS ALLOCATOR PASS',10)
             wait_text(proc,serial,b'SPARROW: IDT BREAKPOINT PASS',10)
             for marker in (b'SPARROW: OWN GDT TSS PASS',b'SPARROW: IST STACK PASS',b'SPARROW: OWN CR3 ACTIVE',b'SPARROW: VM PROTECTION PASS',b'SPARROW: HARDWARE W-X PASS',b'SPARROW: SCHEDULER PASS',b'SPARROW: USER ISOLATION PASS',b'SPARROW: PROCESS LIFECYCLE PASS',b'SPARROW: USER PREEMPTION PASS'):
                 wait_text(proc,serial,marker,10)
-            for marker in (b'SPARROW: NATIVE AHCI READY',b'SATA DEVICES: 2',b'DISK 1 ROTATING / GPT FAT32',b'DISK 2 SOLID STATE / GPT FAT32'):
+            for marker in (b'SPARROW: BLOCK DRIVERS READY',b'BLOCK DEVICES: 3',b'DISK 1 SATA HDD / GPT FAT32',b'DISK 2 SATA SSD / GPT FAT32',b'DISK 3 NVME SSD / GPT FAT32'):
                 wait_text(proc,serial,marker,15)
             registers=qmp(proc,{'execute':'human-monitor-command','arguments':{'command-line':'info registers'}})
             root=re.search(rb'OWN CR3 ROOT ([0-9A-F]+)',serial.read_bytes())
@@ -219,10 +238,13 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             key(proc,'a');wait_text(proc,serial,b'DISK SPX EXECUTION: PASS',25)
             wait_text(proc,serial,b'APP OUTPUT: LOADED FROM SATA DISK',15)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/storage-app.ppm')}})
+            key(proc,'3');time.sleep(.4);key(proc,'a')
+            wait_text(proc,serial,b'APP OUTPUT: LOADED FROM NVME SSD',25)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/nvme-app.ppm')}})
             key(proc,'f2');type_text(proc,'procs\n')
-            for mark in (b'PROCESSES CREATED: 287',b'PROCESSES REAPED: 287'):
+            for mark in (b'PROCESSES CREATED: 288',b'PROCESSES REAPED: 288'):
                 wait_text(proc,serial,mark,20)
-            print('PASS: two AHCI SATA media (rotating and nonrotating) detected after ExitBootServices, GPT/FAT32 native reads, fragmented file, disk-only SPX executed in CPL3',flush=True)
+            print('PASS: SATA HDD, SATA SSD, and NVMe namespaces via shared block layer; native GPT/FAT32 fragmented files and two disk-only SPX apps executed in CPL3',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

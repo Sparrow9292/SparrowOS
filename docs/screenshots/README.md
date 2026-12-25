@@ -141,6 +141,29 @@
 
 [Отчёт тестирования версии 0.10](v0.10/TEST_REPORT.txt)
 
+## v0.11
+- [desktop-intel.png](v0.11/desktop-intel.png)
+- [terminal-intel.png](v0.11/terminal-intel.png)
+- [system-intel.png](v0.11/system-intel.png)
+- [tasks-intel.png](v0.11/tasks-intel.png)
+- [tasks-paused-intel.png](v0.11/tasks-paused-intel.png)
+- [jobs-ready-intel.png](v0.11/jobs-ready-intel.png)
+- [lifecycle-intel.png](v0.11/lifecycle-intel.png)
+- [preempt-intel.png](v0.11/preempt-intel.png)
+- [background-intel.png](v0.11/background-intel.png)
+- [background-fault-intel.png](v0.11/background-fault-intel.png)
+- [app-hello-intel.png](v0.11/app-hello-intel.png)
+- [app-calc-intel.png](v0.11/app-calc-intel.png)
+- [app-test-intel.png](v0.11/app-test-intel.png)
+- [storage-intel.png](v0.11/storage-intel.png)
+- [storage-app-intel.png](v0.11/storage-app-intel.png)
+- [nvme-app-intel.png](v0.11/nvme-app-intel.png)
+- [nvme-app-amd.png](v0.11/nvme-app-amd.png)
+- [nvme-boot-amd.png](v0.11/nvme-boot-amd.png)
+- [panic-intel.png](v0.11/panic-intel.png)
+
+[Отчёт тестирования версии 0.11](v0.11/TEST_REPORT.txt)
+
 ## Отдельная демонстрация интерфейса
 Макет 0.2.1 не является ОС.
 [Макет HTML](../../interface/Sparrow_OS_Mockup.html)

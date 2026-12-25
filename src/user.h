@@ -26,7 +26,7 @@ u64 user_stop_next(void);
 UserStats user_stats(void);
 typedef struct {u64 loaded,finished,rejected,bad_pointers,timeouts,faults,last_pid,last_status,test_passes,last_ticks;int ok;char output[65],name[16];} AppStats;
 int user_app_launch(unsigned index);
-int user_app_disk(const u8 *file,usize length);
+int user_app_disk(const u8 *file,usize length,int nvme);
 int user_app_selftest(void);
 AppStats user_app_stats(void);
 /* Return 1 to terminate a user process, 0 to resume only an expected probe. */

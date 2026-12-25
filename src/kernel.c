@@ -366,33 +366,37 @@ static void draw_apps(void){
     text(m+16,rows+353,"PACKAGED FILES IN BOOT CATALOG. NO DISK FILESYSTEM YET.",1,muted);
 }
 static void disk_report(void){
-    char line[72],n[24];copy(line,"SATA DEVICES: ",72);number(n,disk_count());append(line,n,72);logline(line);
+    char line[72],n[24];copy(line,"BLOCK DEVICES: ",72);number(n,disk_count());append(line,n,72);logline(line);
     for(unsigned i=0;i<disk_count();i++){
-        DiskInfo d=disk_info(i);copy(line,"DISK ",72);number(n,i+1);append(line,n,72);append(line,d.rotation==1?" SOLID STATE / ":d.rotation>=1025&&d.rotation<65535?" ROTATING / ":" UNKNOWN MEDIA / ",72);append(line,volumes[i].mounted?"GPT FAT32":"UNMOUNTED",72);logline(line);
+        DiskInfo d=disk_info(i);copy(line,"DISK ",72);number(n,i+1);append(line,n,72);append(line,d.transport==DISK_NVME?" NVME SSD / ":d.rotation==1?" SATA SSD / ":d.rotation>=1025&&d.rotation<65535?" SATA HDD / ":" SATA / ",72);append(line,volumes[i].mounted?"GPT FAT32":"UNMOUNTED",72);logline(line);
         copy(line,"SECTORS: ",72);number(n,d.sectors);append(line,n,72);append(line,"   READS: ",72);number(n,d.reads);append(line,n,72);logline(line);
     }
 }
+static int read_fixture(unsigned i,const char name[11],const char*prefix,const char*pattern){
+    usize n=0;if(!fat_read(&volumes[i],name,disk_buffer,sizeof(disk_buffer),&n))return 0;
+    unsigned k=0;for(;prefix[k];k++)if(k>=n||disk_buffer[k]!=(u8)prefix[k])return 0;
+    if(n!=k+640)return 0;
+    for(unsigned j=0;j<640;j++)if(disk_buffer[k+j]!=(u8)pattern[j%16])return 0;
+    return 1;
+}
 static int disk_readtest(void){
-    if(disk_count()<2||!volumes[0].mounted||!volumes[1].mounted)return 0;
+    if(disk_count()<3||!volumes[0].mounted||!volumes[1].mounted||!volumes[2].mounted||
+       disk_info(0).transport!=DISK_SATA||disk_info(1).transport!=DISK_SATA||disk_info(2).transport!=DISK_NVME)return 0;
     usize n=0;
     if(!fat_read(&volumes[0],"README  TXT",disk_buffer,sizeof(disk_buffer),&n)||n<20)return 0;
     const char*boot="SPARROW OS BOOT DISK";for(unsigned i=0;boot[i];i++)if(disk_buffer[i]!=(u8)boot[i])return 0;
-    if(!fat_read(&volumes[1],"MEDIA   TXT",disk_buffer,sizeof(disk_buffer),&n))return 0;
-    const char*prefix="SPARROW SATA DATA MEDIA\r\nREAD ONLY TEST\r\n";
-    unsigned k=0;for(;prefix[k];k++)if(k>=n||disk_buffer[k]!=(u8)prefix[k])return 0;
-    if(n!=k+640)return 0;
-    const char*pattern="0123456789ABCDEF";
-    for(unsigned j=0;j<640;j++)if(disk_buffer[k+j]!=(u8)pattern[j%16])return 0;
-    copy(disk_preview,"SPARROW SATA DATA MEDIA / 2 FRAGMENTED CLUSTERS",72);
-    return 1;
+    if(!read_fixture(1,"MEDIA   TXT","SPARROW SATA DATA MEDIA\r\nREAD ONLY TEST\r\n","0123456789ABCDEF")||
+       !read_fixture(2,"NVME    TXT","SPARROW NVME DATA MEDIA\r\nREAD ONLY TEST\r\n","FEDCBA9876543210"))return 0;
+    copy(disk_preview,"THREE MEDIA / SATA AND NVME / FRAGMENTED FAT CHAINS",72);return 1;
 }
 static void disk_command(char c){
     if(c=='1'||c=='2'||c=='3'||c=='4'){
         unsigned i=(unsigned)(c-'1');if(i<disk_count())selected_disk=i;return;
     }
     if(c=='r'){disk_test_ok=disk_readtest();logline(disk_test_ok?"NATIVE DISK READ TEST: PASS":"NATIVE DISK READ TEST: FAIL / TEST MEDIA REQUIRED");disk_report();return;}
-    usize n=0;disk_app_ok=selected_disk<disk_count()&&volumes[selected_disk].mounted&&
-        fat_read(&volumes[selected_disk],"DISKAPP SPX",disk_buffer,sizeof(disk_buffer),&n)&&user_app_disk(disk_buffer,n);
+    usize n=0;int nvme=disk_info(selected_disk).transport==DISK_NVME;
+    disk_app_ok=selected_disk<disk_count()&&volumes[selected_disk].mounted&&
+        fat_read(&volumes[selected_disk],nvme?"NVMEAPP SPX":"DISKAPP SPX",disk_buffer,sizeof(disk_buffer),&n)&&user_app_disk(disk_buffer,n,nvme);
     logline(disk_app_ok?"DISK SPX EXECUTION: PASS":"DISK SPX EXECUTION: FAIL / SELECT TEST MEDIA");
     if(disk_app_ok)app_info();
 }
@@ -402,12 +406,12 @@ static void draw_disks(void){
     box(m,y-4,w-2*m,h-y-54,panel);
     dot_text(m+16,y+14,"STORAGE",6,teal);
     if(w>=800)dot_text(m+330,y+14,"ХРАНИЛИЩЕ",6,ink);
-    text(m+16,y+58,"SPARROW DOT / NATIVE AHCI SATA / READ ONLY",1,muted);
-    int cw=(w-2*m-40)/2;
-    for(unsigned i=0;i<2;i++){
+    text(m+16,y+58,"SPARROW DOT / SATA + NVME BLOCK LAYER / READ ONLY",1,muted);
+    int cw=(w-2*m-48)/3;
+    for(unsigned i=0;i<3;i++){
         int x=m+16+(int)i*(cw+8);DiskInfo d=disk_info(i);
         box(x,y+78,cw,94,i==selected_disk?0x254557:0x102337);
-        copy(line,"DEVICE ",72);number(n,i+1);append(line,n,72);append(line,i<disk_count()?(d.rotation==1?" / SSD":d.rotation>=1025&&d.rotation<65535?" / HDD":" / SATA"):" / NOT DETECTED",72);
+        copy(line,"DEVICE ",72);number(n,i+1);append(line,n,72);append(line,i<disk_count()?(d.transport==DISK_NVME?" / NVME":d.rotation==1?" / SSD":d.rotation>=1025&&d.rotation<65535?" / HDD":" / SATA"):" / NOT DETECTED",72);
         text(x+12,y+91,line,2,ink);
         if(i<disk_count()){
             copy(line,"MODEL: ",72);append(line,d.model,72);text(x+12,y+119,line,1,muted);
@@ -425,11 +429,11 @@ static void draw_disks(void){
         if(!list[i].directory){number(n,list[i].bytes);append(line,n,72);}
         text(m+260,yy+8,line,1,ink);
     }
-    text(m+16,ry+240,disk_test_ok?"[ PASS ] TWO DEVICES / NATIVE READ / FAT CHAIN":"R: RUN NATIVE READ TEST",1,disk_test_ok?teal:muted);
+    text(m+16,ry+240,disk_test_ok?"[ PASS ] THREE DEVICES / TWO DRIVERS / FAT CHAINS":"R: RUN NATIVE READ TEST",1,disk_test_ok?teal:muted);
     text(m+16,ry+263,disk_preview[0]?disk_preview:"NO TEST FILE READ YET",1,muted);
-    text(m+16,ry+286,disk_app_ok?"[ PASS ] SEPARATE SPX LOADED FROM SATA DATA MEDIA":"A: RUN DISKAPP.SPX ON TEST MEDIA",1,disk_app_ok?teal:muted);
+    text(m+16,ry+286,disk_app_ok?"[ PASS ] SEPARATE SPX LOADED FROM BLOCK DEVICE":"A: RUN TEST SPX ON SELECTED DATA MEDIA",1,disk_app_ok?teal:muted);
     if(disk_app_ok){AppStats a=user_app_stats();text(m+16,ry+309,a.output,1,ink);}
-    text(m+16,ry+333,"TEST VM ONLY. NO DISK WRITES. USB / NVME / ATAPI: PLANNED.",1,muted);
+    text(m+16,ry+333,"TEST VM ONLY. NO DISK WRITES. USB / SD / ATAPI: PLANNED.",1,muted);
 }
 static void draw(void){
     if(!hw.frame)return;
@@ -441,7 +445,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.10  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.11  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE"};
     for(unsigned i=0;i<7;i++){int tw=small?((w-2*m)/7):146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -508,7 +512,7 @@ static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)|
 }
 static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
-    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM / F4 TASKS / F5 USERS / F6 APPS");}
+    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM / F4 TASKS / F5 USERS / F6 APPS");}
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
     else if(eq(cmd,"mem"))memory_info();
     else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
@@ -533,6 +537,7 @@ static void execute(void){
     else if(eq(cmd,"disks"))disk_report();
     else if(eq(cmd,"disktest"))disk_command('r');
     else if(eq(cmd,"diskrun")){selected_disk=1;disk_command('a');}
+    else if(eq(cmd,"nvmerun")){selected_disk=2;disk_command('a');}
     else if(eq(cmd,"preempt"))process_command('u');
     else if(eq(cmd,"procnew"))process_command('n');
     else if(eq(cmd,"procrun"))process_command('r');
@@ -568,7 +573,7 @@ static void scan(u8 k){
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.10\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.11\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -589,8 +594,8 @@ void kernel_main(const BootInfo *info){
     if(!vm_ok){for(;;)__asm__ volatile("cli; hlt");}
     unsigned drives=disk_init();
     for(unsigned i=0;i<drives;i++)fat_mount(i,&volumes[i]);
-    if(drives)serial("SPARROW: NATIVE AHCI READY\n");
-    else serial("SPARROW: AHCI NOT DETECTED\n");
+    if(drives)serial("SPARROW: BLOCK DRIVERS READY\n");
+    else serial("SPARROW: NO BLOCK DEVICES\n");
     disk_report();
     serial("SPARROW: SETTING UP USER PROCESSES\n");
     user_ok=user_init()&&user_selftest();
@@ -610,7 +615,7 @@ void kernel_main(const BootInfo *info){
         for(;;)__asm__ volatile("cli; hlt");
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
-    logline("SPARROW OS 0.10 / NATIVE X86-64");
+    logline("SPARROW OS 0.11 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){

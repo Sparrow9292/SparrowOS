@@ -1,0 +1,43 @@
+Sparrow OS 0.11 — developer preview test report
+External QEMU/OVMF, TCG, one CPU, no physical disks.
+
+AMD qemu64 / 256 MiB / RAW:
+PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
+PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
+PASS: live kernel accepts keyboard input and computes 12+30=42
+PASS: keyboard scan-code path changes system view
+PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
+PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces
+PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session
+PASS: 276 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts
+PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued
+PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and two CPL0 workers share one timer; background stop reclaims memory
+PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces
+PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped
+PASS: SATA HDD, SATA SSD, and NVMe namespaces via shared block layer; native GPT/FAT32 fragmented files and two disk-only SPX apps executed in CPL3
+PASS: deliberate invalid opcode caught; diagnostic panic screen, no reboot
+
+Intel Nehalem / 512 MiB / VDI:
+PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
+PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
+PASS: live kernel accepts keyboard input and computes 12+30=42
+PASS: keyboard scan-code path changes system view
+PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
+PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces
+PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session
+PASS: 276 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts
+PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued
+PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and two CPL0 workers share one timer; background stop reclaims memory
+PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces
+PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped
+PASS: SATA HDD, SATA SSD, and NVMe namespaces via shared block layer; native GPT/FAT32 fragmented files and two disk-only SPX apps executed in CPL3
+PASS: deliberate general protection fault with hardware error code caught; diagnostic panic screen, no reboot
+
+NVMe-only UEFI boot (AMD / RAW):
+PASS: UEFI boot from NVMe only, native NVMe GPT/FAT32 after ExitBootServices, root directory and CPL3 SPX application
+
+Host allocator, SPX parser, FAT fixture, block registry UBSan: PASS. GPT/FAT/EFI validation PASS. RAW/VDI virtual contents identical. Two independent builds SHA-256 identical for EFI, three RAW images and six SPX packages; no image content changes after any VM test.
+Each full VM: 288 dynamic jobs created/reaped, three native block devices (SATA HDD, SATA SSD, NVMe namespace1), GPT/FAT32 reads, fragmented file chains, two disk-only SPX apps executed in CPL3. One extra NVMe-only UEFI boot and native root directory read. No disk-write commands. Physical hardware and USB/SD/ATAPI not tested/implemented.
+SparrowOS-0.11.img SHA-256: c84676fe2f710bba038d6194f3789062378b5037b34e54a0f411c881b45c0a7e
+SparrowMedia-0.11.img SHA-256: a2b8ca64659add89dec319d47b43b6cfefe9855586f7c20d8e02d1858750a45c
+SparrowNvme-0.11.img SHA-256: 881c53b1e3e25f61849d3a8633f3a0662f8c3accbc7c6a46d0b7f42391274f3c

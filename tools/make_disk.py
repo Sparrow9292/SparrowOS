@@ -15,7 +15,7 @@ def put(buf,off,fmt,*args): struct.pack_into('<'+fmt,buf,off,*args)
 def gpt_header(current,other,entry_lba,entries_crc,media=False):
     h=bytearray(SECTOR); h[:8]=b'EFI PART'
     put(h,8,'IIIIQQQQ',0x10000,92,0,0,current,other,34,TOTAL-34)
-    h[56:72]=(uuid.UUID('58101001-5272-4f57-8d00-000000000003') if media else DISK_GUID).bytes_le
+    h[56:72]=(uuid.UUID('58101001-5272-4f57-8d00-000000000005') if media==2 else uuid.UUID('58101001-5272-4f57-8d00-000000000003') if media else DISK_GUID).bytes_le
     put(h,72,'QIII',entry_lba,128,128,entries_crc)
     put(h,16,'I',crc(h[:92])); return h
 def dir_entry(name,attr,cluster,size=0):
@@ -25,7 +25,9 @@ def write_image(efi_path,out_path,media=False):
     payload=b'' if media else pathlib.Path(efi_path).read_bytes()
     if not media and (not payload.startswith(b'MZ') or len(payload)>4*1024*1024): raise ValueError('not expected EFI executable')
     app_dir=pathlib.Path(efi_path).parent
-    if media:
+    if media==2:
+        extra=[(b'NVME    TXT',b'SPARROW NVME DATA MEDIA\r\nREAD ONLY TEST\r\n'+b'FEDCBA9876543210'*40),(b'NVMEAPP SPX',(app_dir/'nvme.spx').read_bytes())]
+    elif media:
         extra=[(b'MEDIA   TXT',b'SPARROW SATA DATA MEDIA\r\nREAD ONLY TEST\r\n'+b'0123456789ABCDEF'*40),(b'DISKAPP SPX',(app_dir/'disk.spx').read_bytes())]
     else:
         extra=[(b'README  TXT',b'SPARROW OS BOOT DISK\r\nNATIVE SATA READ ONLY\r\n'),(b'HELLO   SPX',(app_dir/'hello.spx').read_bytes()),(b'CALC    SPX',(app_dir/'calc.spx').read_bytes())]
@@ -41,7 +43,7 @@ def write_image(efi_path,out_path,media=False):
         mbr=bytearray(SECTOR);mbr[446:462]=p('B3sB3sII',0,b'\0\x02\0',0xEE,b'\xff\xff\xff',1,TOTAL-1);mbr[510:]=b'\x55\xaa'
         sector(0,mbr)
         entries=bytearray(128*128)
-        entries[:16]=ESP_TYPE.bytes_le;entries[16:32]=(uuid.UUID('58101001-5272-4f57-8d00-000000000004') if media else PART_GUID).bytes_le
+        entries[:16]=ESP_TYPE.bytes_le;entries[16:32]=(uuid.UUID('58101001-5272-4f57-8d00-000000000006') if media==2 else uuid.UUID('58101001-5272-4f57-8d00-000000000004') if media else PART_GUID).bytes_le
         put(entries,32,'QQQ',START,END,0);entries[56:78]='SPARROW ESP'.encode('utf-16le')
         c=crc(entries)
         sector(1,gpt_header(1,TOTAL-1,2,c,media));sector(2,entries)
@@ -55,7 +57,7 @@ def write_image(efi_path,out_path,media=False):
         put(boot,11,'HBHBHHBHHHII',SECTOR,1,reserved,fats,0,0,0xf8,0,63,255,START,PART_SECTORS)
         put(boot,36,'IHHIHH',fat_size,0,0,2,1,6)
         boot[64]=0x80;boot[66]=0x29;put(boot,67,'I',0x53505730)
-        boot[71:82]=b'SPARROW MED' if media else b'SPARROW OS ';boot[82:90]=b'FAT32   ';boot[510:]=b'\x55\xaa'
+        boot[71:82]=b'SPARROW NVM' if media==2 else b'SPARROW MED' if media else b'SPARROW OS ';boot[82:90]=b'FAT32   ';boot[510:]=b'\x55\xaa'
         sector(START,boot);sector(START+6,boot)
         fs=bytearray(SECTOR);put(fs,0,'I',0x41615252);put(fs,484,'I',0x61417272)
         count=(len(payload)+SECTOR-1)//SECTOR
@@ -77,7 +79,7 @@ def write_image(efi_path,out_path,media=False):
             for j,n in enumerate(chain):put(fat,n*4,'I',chain[j+1] if j+1<len(chain) else 0x0fffffff)
         sector(START+reserved,fat);sector(START+reserved+fat_size,fat)
         def cluster(n,data): sector(first_data+n-2,data)
-        root=dir_entry(b'SPARROW MED' if media else b'SPARROW OS ',8,0)
+        root=dir_entry(b'SPARROW NVM' if media==2 else b'SPARROW MED' if media else b'SPARROW OS ',8,0)
         if not media:root+=dir_entry(b'EFI        ',16,3)
         for name,data,chain in allocations:root+=dir_entry(name,32,chain[0],len(data))
         efi=dir_entry(b'.          ',16,3)+dir_entry(b'..         ',16,0)+dir_entry(b'BOOT       ',16,4)
@@ -90,5 +92,5 @@ def write_image(efi_path,out_path,media=False):
             for j,n in enumerate(chain):cluster(n,data[j*SECTOR:(j+1)*SECTOR])
     print(f'Created {path} ({path.stat().st_size} bytes), GPT/FAT32 UEFI x64')
 if __name__=='__main__':
-    if len(sys.argv) not in (3,4) or (len(sys.argv)==4 and sys.argv[3]!='--media'):raise SystemExit('make_disk.py BOOTX64.EFI output.img [--media]')
-    write_image(sys.argv[1],sys.argv[2],len(sys.argv)==4)
+    if len(sys.argv) not in (3,4) or (len(sys.argv)==4 and sys.argv[3] not in ('--media','--nvme')):raise SystemExit('make_disk.py BOOTX64.EFI output.img [--media|--nvme]')
+    write_image(sys.argv[1],sys.argv[2],2 if '--nvme' in sys.argv else 1 if '--media' in sys.argv else 0)

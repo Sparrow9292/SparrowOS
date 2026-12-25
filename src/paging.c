@@ -143,7 +143,7 @@ int vm_registers_verify(void){
 }
 /* Map a firmware-assigned PCI MMIO register page before user roots exist. */
 int vm_map_mmio_page(u64 base){
-    if(!vm_registers_verify()||!base||(base&4095)||base>=0x100000000ULL)return 0;
+    if(!vm_registers_verify()||!base||(base&4095)||!lower_canonical(base)||((base>>39)==(USER_CODE>>39))||((base>>39)==(ALIAS>>39)))return 0;
     return map_page(base,base,W|NX|PCD|PWT);
 }
 int vm_selftest(void){
