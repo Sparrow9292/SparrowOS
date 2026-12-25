@@ -11,7 +11,7 @@
 static BootInfo hw;
 static unsigned view=0, shift_down=0, e0=0;
 static int memory_ok,break_ok,gdt_ok,vm_ok,ist_ok,sched_ok,user_ok;
-static u64 last_tasks_draw;
+static u64 last_tasks_draw,last_users_draw;
 static char vendor[13], cpu_brand[49];
 static char cmd[80]; static unsigned cmdlen;
 #define LINES 10
@@ -231,8 +231,35 @@ static void preempt_info(void){
     }
     copy(line,"PREEMPTION PASSES: ",72);number(n,q.preempt_passes);append(line,n,72);logline(line);
 }
+static void bg_info(void){
+    UserStats q=user_stats();char line[72],n[24];
+    logline(q.bg_enabled?"BACKGROUND ON":"BACKGROUND OFF");
+    for(unsigned j=0;j<2;j++){
+        copy(line,j?"BG B TICKS: ":"BG A TICKS: ",72);number(n,q.bg_ticks[j]);append(line,n,72);logline(line);
+        copy(line,j?"BG B WORK: ":"BG A WORK: ",72);number(n,q.bg_work[j]);append(line,n,72);logline(line);
+        copy(line,j?"BG B SLICES: ":"BG A SLICES: ",72);number(n,q.bg_slices[j]);append(line,n,72);logline(line);
+    }
+    copy(line,"BG FAULTS: ",72);number(n,q.bg_faults);append(line,n,72);logline(line);
+    copy(line,"BG MAIN TICKS: ",72);number(n,q.bg_main_ticks);append(line,n,72);logline(line);
+    for(unsigned j=0;j<2;j++){
+        copy(line,j?"BG KERNEL B WORK: ":"BG KERNEL A WORK: ",72);number(n,q.bg_kernel_work[j]);append(line,n,72);logline(line);
+    }
+    copy(line,"BG PASSES: ",72);number(n,q.bg_passes);append(line,n,72);logline(line);
+}
+static void bg_command(int action){
+    if(action==2){logline(user_bg_start(1)?"BACKGROUND FAULT TEST STARTED":"BACKGROUND START REQUIRES EMPTY JOB QUEUE");return;}
+    if(action==1||user_bg_enabled()){
+        if(!user_bg_enabled()){logline("BACKGROUND ALREADY OFF");return;}
+        logline(user_bg_stop()?"BACKGROUND STOP / VERIFY: PASS":"BACKGROUND STOP / VERIFY: FAIL");
+        bg_info();return;
+    }
+    logline(user_bg_start(0)?"BACKGROUND PAIR STARTED":"BACKGROUND START REQUIRES EMPTY JOB QUEUE");
+}
 static void process_command(char action){
     u64 pid=0;char line[72],n[24];
+    if(action=='b'){bg_command(0);return;}
+    if(action=='x'){bg_command(2);return;}
+    if(user_bg_enabled()){logline("STOP BACKGROUND FIRST (B)");return;}
     if(action=='u'){logline(user_preempt_test()?"USER PREEMPTION TEST: PASS":"USER PREEMPTION TEST: FAIL (REQUIRES EMPTY JOB QUEUE)");preempt_info();return;}
     if(action=='t'){logline(user_lifecycle_test()?"PROCESS LIFECYCLE TEST: PASS":"PROCESS LIFECYCLE TEST: FAIL (REQUIRES EMPTY JOB QUEUE)");return;}
     if(action=='n'){pid=user_spawn();copy(line,"CREATED PID: ",72);}
@@ -243,19 +270,19 @@ static void process_command(char action){
 }
 static void draw_users(void){
     const int w=hw.width,h=hw.height,small=w<800,m=small?16:32,y=small?78:94;
-    UserStats q=user_stats();char line[72],n[24];int cw=(w-2*m-48)/3;
+    UserStats q=user_stats();last_users_draw=scheduler_stats().ticks;char line[72],n[24];int cw=(w-2*m-48)/3;
     box(m,y-4,w-2*m,h-y-54,panel);
     text(m+16,y+15,"USER PROCESS MANAGER",2,ink);
-    text(m+16,y+43,"CPL3 / ISOLATED MEMORY / DYNAMIC LIFECYCLE",1,teal);
+    text(m+16,y+43,"UNIFIED CPL0 + CPL3 SCHEDULER / ISOLATED MEMORY",1,teal);
     number(n,q.created);card(m+16,y+62,cw,84,"CREATED",n,"DYNAMIC JOBS");
     number(n,q.reaped);card(m+24+cw,y+62,cw,84,"REAPED",n,"PAGES + TABLES FREED");
     number(n,q.live);card(m+32+2*cw,y+62,cw,84,"READY JOBS",n,"6 JOB SLOTS");
     int rows=y+165;
-    text(m+16,rows,"JOB QUEUE  /  N NEW   R RUN + REAP   S CANCEL   T STRESS   U PREEMPT",1,muted);
+    text(m+16,rows,"N NEW   R RUN   S CANCEL   T STRESS   U BOUNDED   B BACKGROUND   X FAULT",1,muted);
     for(unsigned i=0;i<6;i++){
         int x=m+16+(i%3)*(cw+8),ry=rows+22+(i/3)*58;
         box(x,ry,cw,48,0x102337);
-        copy(line,q.pid[i]?"READY  PID ":"EMPTY SLOT ",72);number(n,q.pid[i]?q.pid[i]:i+1);append(line,n,72);
+        copy(line,q.bg_enabled&&i<2?(q.bg_alive[i]?"BG RUNNABLE PID ":"FAULTED PID "):q.pid[i]?"READY  PID ":"EMPTY SLOT ",72);number(n,q.pid[i]?q.pid[i]:i+1);append(line,n,72);
         text(x+10,ry+16,line,1,q.pid[i]?teal:muted);
     }
     copy(line,"LAST REAPED PID: ",72);number(n,q.last_pid);append(line,n,72);append(line,"   EXIT: ",72);number(n,q.last_exit);append(line,n,72);text(m+16,rows+148,line,1,ink);
@@ -267,7 +294,10 @@ static void draw_users(void){
     copy(line,"USER IRQ TICKS: ",72);number(n,q.preempt_ticks);append(line,n,72);append(line,"   CR3 SWITCHES: ",72);number(n,q.preempt_switches);append(line,n,72);text(m+16,rows+281,line,1,ink);
     copy(line,"WORKER A: ",72);number(n,q.preempt_work[0]);append(line,n,72);append(line,"   WORKER B: ",72);number(n,q.preempt_work[1]);append(line,n,72);text(m+16,rows+303,line,1,teal);
     copy(line,"ADVANCING SLICES A/B: ",72);number(n,q.preempt_advances[0]);append(line,n,72);append(line," / ",72);number(n,q.preempt_advances[1]);append(line,n,72);text(m+16,rows+325,line,1,teal);
-    text(m+16,rows+347,"BUILT-IN TEST JOBS ONLY. BOUNDED 20-TICK SESSION.",1,muted);
+    text(m+16,rows+347,q.bg_enabled?"BACKGROUND PAIR ACTIVE / DESKTOP AND KERNEL TASKS RUN":"BACKGROUND PAIR STOPPED",1,q.bg_enabled?teal:muted);
+    copy(line,"BG A WORK: ",72);number(n,q.bg_work[0]);append(line,n,72);append(line,"   BG B WORK: ",72);number(n,q.bg_work[1]);append(line,n,72);text(m+16,rows+369,line,1,teal);
+    copy(line,"BG SLICES A/B: ",72);number(n,q.bg_slices[0]);append(line,n,72);append(line," / ",72);number(n,q.bg_slices[1]);append(line,n,72);append(line,"   FAULTS: ",72);number(n,q.bg_faults);append(line,n,72);text(m+16,rows+391,line,1,ink);
+    text(m+16,rows+413,q.bg_ok?"[ PASS ] BACKGROUND STOP / MEMORY RECLAIM":"B: START / STOP   X: FAULT TEST",1,q.bg_ok?teal:muted);
 }
 static void draw(void){
     if(!hw.frame)return;
@@ -279,7 +309,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.7  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.8  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS"};
     for(unsigned i=0;i<5;i++){int tx=m+(int)i*(small?126:154);box(tx,h-33,small?118:144,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -346,7 +376,7 @@ static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)|
 }
 static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
-    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM / F4 TASKS / F5 USERS");}
+    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM / F4 TASKS / F5 USERS");}
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
     else if(eq(cmd,"mem"))memory_info();
     else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
@@ -360,6 +390,10 @@ static void execute(void){
     else if(eq(cmd,"taskresume")){scheduler_workers(1);logline("WORKERS RESUMED");}
     else if(eq(cmd,"users"))user_info();
     else if(eq(cmd,"procs"))process_info();
+    else if(eq(cmd,"bgstart")){if(user_bg_enabled())logline("BACKGROUND ALREADY ON");else bg_command(0);}
+    else if(eq(cmd,"bgstop"))bg_command(1);
+    else if(eq(cmd,"bgfault"))bg_command(2);
+    else if(eq(cmd,"bgstat"))bg_info();
     else if(eq(cmd,"preempt"))process_command('u');
     else if(eq(cmd,"procnew"))process_command('n');
     else if(eq(cmd,"procrun"))process_command('r');
@@ -390,12 +424,12 @@ static void scan(u8 k){
     if(k==0xe0){e0=1;return;}if(e0){e0=0;return;}
     if(k==42||k==54){shift_down=1;return;}if(k==170||k==182){shift_down=0;return;}if(k&0x80)return;
     if(k>=59&&k<=63){view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
-    char c=keys[k];if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';if(c)keychar(c);
+    char c=keys[k];if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u'||c=='b'||c=='x')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';if(c)keychar(c);
 }
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.7\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.8\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -432,13 +466,14 @@ void kernel_main(const BootInfo *info){
         for(;;)__asm__ volatile("cli; hlt");
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
-    logline("SPARROW OS 0.7 / NATIVE X86-64");
+    logline("SPARROW OS 0.8 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){
         u8 s=inb(0x64);if((s&1)&&!(s&32))scan(inb(0x60));else if((s&1)&&(s&32))(void)inb(0x60);
         if(inb(0x3fd)&1)keychar((char)inb(0x3f8));
         if(view==3&&scheduler_stats().ticks-last_tasks_draw>=50)draw_tasks();
+        if(view==4&&user_bg_enabled()&&scheduler_stats().ticks-last_users_draw>=50)draw_users();
         __asm__ volatile("pause");
     }
 }

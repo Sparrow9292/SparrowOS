@@ -3,6 +3,7 @@
 .global cpu_enter_user,user_syscall_entry,user_return_kernel
 .extern user_status,user_syscall_dispatch
 .extern user_saved_rsp,user_saved_cr3
+.extern user_background_in_cpu,scheduler_user_exit,timer_restore_context
 /* Args layout: cr3, ip, stack, pid, previous, probe, next, mode. */
 cpu_enter_user:
     push %rbp
@@ -89,6 +90,13 @@ user_syscall_entry:
     iretq
 user_return_kernel:
     cli
+    cmpl $0,user_background_in_cpu(%rip)
+    je 7f
+    and $-16,%rsp
+    call scheduler_user_exit
+    mov %rax,%rsp
+    jmp timer_restore_context
+7:
     mov user_saved_cr3(%rip),%rax
     mov %rax,%cr3
     mov $16,%ax
@@ -132,6 +140,8 @@ user_program_start:
     cmp $2,%r15
     je user_guard_fault
     cmp $3,%r15
+    je user_spin
+    cmp $4,%r15
     je user_spin
     mov $1,%eax
     mov $12,%edi
@@ -185,7 +195,11 @@ user_spin_loop:
     jne user_spin_bad
     inc %r8
     mov %r8,(%r12)
-    pause
+    cmp $4,%r15
+    jne 6f
+    cmp $100000,%r8
+    jae user_spin_bad
+6:  pause
     jmp user_spin_loop
 user_spin_end:
 user_spin_bad:

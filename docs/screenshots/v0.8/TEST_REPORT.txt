@@ -1,0 +1,34 @@
+Sparrow OS 0.8 — developer preview test report
+External QEMU/OVMF, TCG, one CPU, no physical disks.
+
+AMD qemu64 / 256 MiB / RAW:
+PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
+PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
+PASS: live kernel accepts keyboard input and computes 12+30=42
+PASS: keyboard scan-code path changes system view
+PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
+PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces
+PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session
+PASS: 276 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts
+PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued
+PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and two CPL0 workers share one timer; background stop reclaims memory
+PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces
+PASS: deliberate invalid opcode caught; diagnostic panic screen, no reboot
+
+Intel Nehalem / 512 MiB / VDI:
+PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
+PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
+PASS: live kernel accepts keyboard input and computes 12+30=42
+PASS: keyboard scan-code path changes system view
+PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
+PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces
+PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session
+PASS: 276 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts
+PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued
+PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and two CPL0 workers share one timer; background stop reclaims memory
+PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces
+PASS: deliberate general protection fault with hardware error code caught; diagnostic panic screen, no reboot
+
+Host allocator UBSan: four groups PASS. GPT/FAT/EFI validation PASS. RAW/VDI virtual contents identical. Two independent builds SHA-256 identical.
+Each VM: 280 dynamic jobs created and reaped (13 cancelled); original 6 permanent allocations remained. Normal background session: two non-yielding CPL3 jobs, two kernel workers and GUI all advanced. Actual PS/2 keyboard switched F1/F2 and calculated 27+15. Fault session: one CPL3 #UD removed only its job; surviving job and kernel workers advanced; both address spaces reclaimed. Built-in jobs only, no arbitrary app loading.
+RAW SHA-256: 70b631071ad3e27e40ca5e461a7c12563e68559d7b8029b25acf374d6ca6e10d

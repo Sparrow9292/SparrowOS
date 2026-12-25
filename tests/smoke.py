@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.7.vdi' if disk_format=='vdi' else 'SparrowOS-0.7.img')
+disk=r/'build'/('SparrowOS-0.8.vdi' if disk_format=='vdi' else 'SparrowOS-0.8.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -149,6 +149,45 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             print('PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session',flush=True)
             print('PASS: 276 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts',flush=True)
             print('PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued',flush=True)
+            # Live unified schedule, not merely a bounded diagnostic session.
+            key(proc,'f5');key(proc,'b');wait_text(proc,serial,b'BACKGROUND PAIR STARTED',15)
+            time.sleep(1.0)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/background.ppm')}})
+            key(proc,'f1');time.sleep(.4);key(proc,'f2');time.sleep(.4)
+            type_text(proc,'calc 27+15\n')
+            wait_text(proc,serial,b'> calc 27+15',20)
+            deadline=time.monotonic()+20
+            while serial.read_bytes().count(b'RESULT: 42')<2:
+                if time.monotonic()>deadline:raise RuntimeError('Keyboard calculation during background missing')
+                time.sleep(.1)
+            type_text(proc,'bgstat\n');wait_text(proc,serial,b'BG PASSES: 0',20)
+            data=serial.read_bytes()
+            for name in (b'BG A WORK',b'BG B WORK',b'BG A SLICES',b'BG B SLICES'):
+                m=re.search(name+rb': ([0-9]+)',data);assert m and int(m.group(1))>=2,name
+            type_text(proc,'bgstop\n');wait_text(proc,serial,b'BACKGROUND STOP / VERIFY: PASS',25)
+            wait_text(proc,serial,b'BG PASSES: 1',15)
+            data=serial.read_bytes()
+            for name in (b'BG MAIN TICKS',b'BG KERNEL A WORK',b'BG KERNEL B WORK'):
+                matches=re.findall(name+rb': ([0-9]+)',data);assert matches and int(matches[-1])>0,name
+            print('PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and two CPL0 workers share one timer; background stop reclaims memory',flush=True)
+            key(proc,'f5');key(proc,'x');wait_text(proc,serial,b'BACKGROUND FAULT TEST STARTED',15)
+            time.sleep(1.2)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/background-fault.ppm')}})
+            key(proc,'f2');time.sleep(.2);type_text(proc,'bgstat\n')
+            wait_text(proc,serial,b'BG FAULTS: 1',20)
+            data=serial.read_bytes();m=re.findall(rb'BG B WORK: ([0-9]+)',data);assert m and int(m[-1])>0
+            type_text(proc,'bgstop\n');wait_text(proc,serial,b'BG PASSES: 2',25)
+            type_text(proc,'procs\n')
+            for mark in (b'PROCESSES CREATED: 280',b'PROCESSES REAPED: 280'):
+                wait_text(proc,serial,mark,20)
+            type_text(proc,'mem\n')
+            deadline=time.monotonic()+15
+            while serial.read_bytes().count(b'LIVE ALLOCATIONS: 6')<4:
+                if time.monotonic()>deadline:raise RuntimeError('Background memory check missing')
+                time.sleep(.1)
+            print('PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces',flush=True)
+            key(proc,'f5');time.sleep(.2)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/background-stopped.ppm')}})
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

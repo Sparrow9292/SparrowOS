@@ -26,6 +26,15 @@ static unsigned preempt_slots[2],preempt_index,preempt_elapsed;
 static UserFrame preempt_frames[2];
 static u64 preempt_passes,preempt_ticks,preempt_switches,preempt_work[2],preempt_advances[2],preempt_samples[2],preempt_cpu[2];
 static int preempt_ok;
+volatile unsigned user_background_in_cpu;
+static volatile unsigned bg_enabled;
+static unsigned bg_slots[2],bg_index,bg_alive[2],bg_entered[2],bg_fault_test;
+static UserFrame bg_frames[2];
+static u64 bg_root,bg_ticks[2],bg_dispatch[2],bg_work[2],bg_slices[2],bg_faults,bg_passes,bg_main_ticks,bg_kernel_work[2];
+static int bg_ok;
+static PhysStats bg_phys;
+static VmStats bg_vm;
+static ScheduleStats bg_baseline;
 
 static inline u64 irq_save(void){u64 f;__asm__ volatile("pushfq; pop %0; cli":"=r"(f)::"memory");return f;}
 static inline void irq_restore(u64 f){if(f&(1ULL<<9))__asm__ volatile("sti":::"memory");}
@@ -51,7 +60,7 @@ static int run(unsigned i,u64 marker,unsigned mode){
     p[i].marker=marker;return 1;
 }
 int user_selftest(void){
-    if(!ready)return 0;
+    if(!ready||bg_enabled)return 0;
     u64 irq=irq_save(),d=denied,c=contained,s=syscalls,u=unknown;
     u64 a=p[0].marker+0x101,b=p[1].marker+0x201;
     int ok=run(0,a,0)&&run(1,b,0)&&run(0,a,1)&&run(0,a,2)&&run(1,b+0x201,0);
@@ -107,18 +116,18 @@ static unsigned first_job(void){
     return USER_PROCESS_COUNT;
 }
 u64 user_spawn(void){
-    u64 irq=irq_save();unsigned i=spawn();u64 pid=i<USER_PROCESS_COUNT?p[i].pid:0;
+    u64 irq=irq_save();unsigned i=bg_enabled?USER_PROCESS_COUNT:spawn();u64 pid=i<USER_PROCESS_COUNT?p[i].pid:0;
     irq_restore(irq);return pid;
 }
 u64 user_run_next(void){
-    u64 irq=irq_save();unsigned i=first_job();u64 pid=0;
+    u64 irq=irq_save();unsigned i=bg_enabled?USER_PROCESS_COUNT:first_job();u64 pid=0;
     if(i<USER_PROCESS_COUNT&&!broken){
         pid=p[i].pid;int ok=run(i,pid^0x5151,0);if(!reap(i,0)||!ok)pid=0;
     }
     irq_restore(irq);return pid;
 }
 u64 user_stop_next(void){
-    u64 irq=irq_save();unsigned i=first_job();u64 pid=i<USER_PROCESS_COUNT?p[i].pid:0;
+    u64 irq=irq_save();unsigned i=bg_enabled?USER_PROCESS_COUNT:first_job();u64 pid=i<USER_PROCESS_COUNT?p[i].pid:0;
     if(pid&&!reap(i,1))pid=0;
     irq_restore(irq);return pid;
 }
@@ -234,13 +243,94 @@ done:
     preempt_ok=ok;if(ok)preempt_passes++;
     irq_restore(irq);return ok;
 }
+/* Unified scheduler: background frames live in supervisor-only static memory,
+ * kernel task frames live on their original stacks. IRQ/syscall/fault handlers
+ * are never suspended; the TSS transition stack can therefore be shared. */
+int user_bg_enabled(void){return bg_enabled!=0;}
+UserFrame *user_bg_context(unsigned j){
+    return bg_enabled&&j<BG_COUNT&&bg_alive[j]?&bg_frames[j]:0;
+}
+void user_bg_enter(unsigned j){
+    if(!user_bg_context(j))kernel_exception(32,0,0,0);
+    bg_index=j;current=bg_slots[j];active=1;user_background_in_cpu=1;
+    if(!bg_entered[j]){bg_entered[j]=1;runs++;}
+    bg_dispatch[j]++;
+    u64 root=p[current].space.cr3;
+    __asm__ volatile("mov %0,%%cr3"::"r"(root):"memory");
+}
+void user_bg_leave(int ended){
+    if(!user_background_in_cpu)return;
+    if(ended){
+        p[current].status=user_status;bg_alive[bg_index]=0;bg_faults++;
+    }
+    __asm__ volatile("mov %0,%%cr3"::"r"(bg_root):"memory");
+    user_background_in_cpu=0;active=0;
+}
+int user_bg_save(unsigned j,UserFrame *f,int boundary){
+    if(!bg_enabled||!user_background_in_cpu||j>=BG_COUNT||bg_index!=j||current!=bg_slots[j])kernel_exception(32,0,f->rip,0);
+    u64 cr3;__asm__ volatile("mov %%cr3,%0":"=r"(cr3));
+    if((cr3&0x000ffffffffff000ULL)!=p[current].space.cr3||f->cs!=0x33||f->ss!=0x2b||
+       !(f->rflags&0x200)||(f->rflags&0x3000)||f->rsp<USER_STACK||f->rsp>USER_STACK_TOP||
+       f->rip<USER_CODE||f->rip>=USER_CODE+(u64)(user_program_end-user_program_start)){
+        user_status=254;user_bg_leave(1);return 0;
+    }
+    bg_ticks[j]++;bg_frames[j]=*f;
+    u64 lo=USER_CODE+(u64)(user_spin_loop-user_program_start),hi=USER_CODE+(u64)(user_spin_end-user_program_start);
+    if(boundary&&f->rip>=lo&&f->rip<hi&&f->r8>bg_work[j]){
+        bg_work[j]=f->r8;bg_slices[j]++;
+    }
+    return 1;
+}
+int user_bg_start(int fault_test){
+    u64 irq=irq_save();int ok=0;
+    if(!ready||broken||active||live||bg_enabled||!scheduler_stats().ticks)goto done;
+    bg_phys=phys_stats();bg_vm=vm_stats();bg_baseline=scheduler_stats();bg_root=bg_vm.root;
+    unsigned a=spawn(),b=USER_PROCESS_COUNT;
+    if(a>=USER_PROCESS_COUNT)goto done;
+    b=spawn();if(b>=USER_PROCESS_COUNT){reap(a,1);goto done;}
+    bg_slots[0]=a;bg_slots[1]=b;bg_fault_test=fault_test!=0;
+    bg_faults=bg_main_ticks=0;bg_ok=0;
+    for(unsigned j=0;j<2;j++){
+        bg_alive[j]=1;bg_entered[j]=0;bg_ticks[j]=bg_dispatch[j]=bg_work[j]=bg_slices[j]=bg_kernel_work[j]=0;
+        bg_frames[j]=(UserFrame){0};UserFrame *f=&bg_frames[j];
+        f->rip=USER_CODE;f->cs=0x33;f->ss=0x2b;f->rflags=0x202;f->rsp=USER_STACK_TOP;
+        f->rdi=p[bg_slots[j]].pid;f->r8=(fault_test&&j==0)?4:3;
+    }
+    bg_enabled=1;ok=1;
+done:
+    irq_restore(irq);return ok;
+}
+int user_bg_stop(void){
+    u64 irq=irq_save();int ok=0;
+    if(!bg_enabled||active||user_background_in_cpu||!vm_registers_verify())goto done;
+    bg_enabled=0; /* remove both from scheduler before reclaiming pages */
+    ScheduleStats now=scheduler_stats();
+    bg_main_ticks=now.task_ticks[0]-bg_baseline.task_ticks[0];
+    for(unsigned j=0;j<2;j++)bg_kernel_work[j]=now.work[j]-bg_baseline.work[j];
+    ok=bg_main_ticks>0&&bg_kernel_work[0]>0&&bg_kernel_work[1]>0&&bg_slices[1]>=2&&bg_work[1]>0;
+    if(bg_fault_test)ok=ok&&bg_faults==1&&!bg_alive[0]&&p[bg_slots[0]].status==134&&bg_alive[1];
+    else ok=ok&&!bg_faults&&bg_alive[0]&&bg_alive[1]&&bg_slices[0]>=2&&bg_work[0]>0;
+    for(unsigned j=0;j<2;j++){
+        u64 marker=0;unsigned i=bg_slots[j];
+        if(!vm_user_read_marker(&p[i].space,&marker)||marker<bg_work[j]-!!bg_work[j])ok=0;
+        if(bg_alive[j])p[i].status=124;
+        if(!reap(i,0))ok=0;
+        bg_alive[j]=0;bg_frames[j]=(UserFrame){0};
+    }
+    ok=ok&&same_usage(bg_phys,bg_vm);
+    bg_ok=ok;if(ok)bg_passes++;
+done:
+    irq_restore(irq);return ok;
+}
 UserStats user_stats(void){
-    UserStats s={0};
+    u64 irq=irq_save();UserStats s={0};
     s.runs=runs;s.syscalls=syscalls;s.denied_reads=denied;s.contained_faults=contained;s.unknown_calls=unknown;s.ready=ready;
     for(unsigned i=0;i<2;i++){s.markers[i]=p[i].marker;s.roots[i]=p[i].space.cr3;s.last_status[i]=p[i].status;}
     s.created=created;s.reaped=reaped;s.cancelled=cancelled;s.live=live;s.peak=peak;s.last_pid=last_pid;s.last_exit=last_exit;s.cycles=cycles;s.lifecycle_ok=lifecycle_ok;
     for(unsigned i=2;i<USER_PROCESS_COUNT;i++)s.pid[i-2]=p[i].pid;
     s.preempt_passes=preempt_passes;s.preempt_ticks=preempt_ticks;s.preempt_switches=preempt_switches;s.preempt_ok=preempt_ok;
     for(unsigned j=0;j<2;j++){s.preempt_work[j]=preempt_work[j];s.preempt_advances[j]=preempt_advances[j];}
-    return s;
+    s.bg_enabled=bg_enabled;s.bg_ok=bg_ok;s.bg_faults=bg_faults;s.bg_passes=bg_passes;s.bg_main_ticks=bg_main_ticks;
+    for(unsigned j=0;j<2;j++){s.bg_alive[j]=bg_alive[j];s.bg_ticks[j]=bg_ticks[j];s.bg_dispatch[j]=bg_dispatch[j];s.bg_work[j]=bg_work[j];s.bg_slices[j]=bg_slices[j];s.bg_kernel_work[j]=bg_kernel_work[j];}
+    irq_restore(irq);return s;
 }

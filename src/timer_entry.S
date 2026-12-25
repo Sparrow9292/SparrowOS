@@ -1,6 +1,6 @@
 /* Original full integer-context timer entry and two non-yielding test workers. */
 .section .text
-.global timer_irq_entry,task_worker_entry
+.global timer_irq_entry,task_worker_entry,timer_restore_context
 .extern scheduler_tick
 .extern worker_counts
 .extern worker_errors
@@ -28,6 +28,7 @@ timer_irq_entry:
     test %rax,%rax
     jz user_return_kernel
     mov %rax,%rsp
+timer_restore_context:
     popq %r15
     popq %r14
     popq %r13

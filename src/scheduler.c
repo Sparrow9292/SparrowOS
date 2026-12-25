@@ -1,6 +1,7 @@
 /* Original single-core timer and round-robin scheduler. Legacy PIC + PIT only. */
 #include "scheduler.h"
 #include "user.h"
+#include "exceptions.h"
 #define SLICE 2u
 #define STACK_BYTES 32768
 #define PIT_DIVISOR 11932u
@@ -49,25 +50,49 @@ void scheduler_start(void){
     __asm__ volatile("sti":::"memory");
 }
 /* An interrupt gate has already disabled maskable IRQs. Save and return complete frames. */
+static Context *runnable(unsigned n){
+    if(n<TASK_COUNT)return n==0||workers_enabled?contexts[n]:0;
+    return user_bg_context(n-TASK_COUNT);
+}
+/* User faults / exits reach here from a non-IRQ exception or syscall gate. */
+Context *scheduler_user_exit(void){
+    if(current<TASK_COUNT||!contexts[0])kernel_exception(32,0,0,0);
+    user_bg_leave(1);current=0;slice=0;switches++;dispatches[0]++;
+    return contexts[0];
+}
 Context *scheduler_tick(Context *frame){
     if(!started){out(0x20,0x20);return frame;}
-    ticks++;task_ticks[current]++;
-    if((frame->cs&3)==3){
-        /* Dedicated bounded user session; kernel task frames remain intact. */
+    ticks++;
+    if(current<TASK_COUNT&&(frame->cs&3)==3){
+        /* Dedicated 0.7 bounded diagnostic session. */
+        task_ticks[current]++;
         Context *next=user_timer_tick(frame);out(0x20,0x20);return next;
     }
-    contexts[current]=frame;
-    if(++slice>=SLICE){
+    int boundary=++slice>=SLICE;
+    if(current<TASK_COUNT){
+        if((frame->cs&3)!=0)kernel_exception(32,0,frame->rip,0);
+        task_ticks[current]++;contexts[current]=frame;
+    }else{
+        if((frame->cs&3)!=3)kernel_exception(32,0,frame->rip,0);
+        if(!user_bg_save(current-TASK_COUNT,frame,boundary))boundary=1;
+    }
+    if(boundary){
         slice=0;
         unsigned next=current;
-        for(unsigned n=0;n<TASK_COUNT;n++){
-            next=(next+1)%TASK_COUNT;
-            if(contexts[next]&&(next==0||workers_enabled))break;
+        for(unsigned n=0;n<TASK_COUNT+BG_COUNT;n++){
+            next=(next+1)%(TASK_COUNT+BG_COUNT);
+            if(runnable(next))break;
         }
-        if(next!=current){current=next;switches++;dispatches[current]++;}
+        if(next!=current){
+            if(current>=TASK_COUNT)user_bg_leave(0);
+            current=next;switches++;
+            if(current<TASK_COUNT)dispatches[current]++;
+            else user_bg_enter(current-TASK_COUNT);
+        }
     }
-    out(0x20,0x20);
-    return contexts[current];
+    Context *next=runnable(current);
+    if(!next)kernel_exception(32,0,frame->rip,0);
+    out(0x20,0x20);return next;
 }
 void scheduler_spurious(unsigned v){
     if(v==39){out(0x20,0x0b);if(in(0x20)&0x80)out(0x20,0x20);}
@@ -93,7 +118,7 @@ static int wait_ticks(u64 target){
     return 1;
 }
 int scheduler_selftest(void){
-    if(!started)return 0;
+    if(!started||user_bg_enabled())return 0;
     ScheduleStats before=scheduler_stats();unsigned restore=before.enabled;
     scheduler_workers(1);
     if(!wait_ticks(before.ticks+18)){scheduler_workers(restore);return 0;}
