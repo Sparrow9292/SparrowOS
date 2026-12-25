@@ -15,7 +15,9 @@
 #include "ramformat.h"
 
 static BootInfo hw;
-static unsigned view=0, shift_down=0, e0=0;
+static unsigned view=0, shift_down=0, e0=0, theme=0;
+static char file_result[72],file_preview[72];
+static u8 file_buffer[RAM_FILE_BYTES];
 static int memory_ok,break_ok,gdt_ok,vm_ok,ist_ok,sched_ok,user_ok;
 static u64 last_tasks_draw,last_users_draw;
 static FatVolume volumes[DISK_MAX];
@@ -39,7 +41,21 @@ static int eq(const char*a,const char*b){while(*a&&*a==*b){a++;b++;}return *a==*
 static void number(char*out,u64 n){char tmp[24];unsigned i=0;do{tmp[i++]=(char)('0'+n%10);n/=10;}while(n);unsigned j=0;while(i)out[j++]=tmp[--i];out[j]=0;}
 static void append(char*d,const char*s,unsigned cap){unsigned n=0;while(n<cap&&d[n])n++;if(n<cap)copy(d+n,s,cap-n);}
 static u32 component(u8 v,u32 mask){if(!mask)return 0;unsigned sh=0;while((mask&1)==0){sh++;mask>>=1;}return ((u32)((u64)v*mask/255)<<sh);}
+/* Original Sparrow appearance palettes, selected at run time. */
+static const char *theme_names[]={"DARK","LIGHT","OCEAN","SUNSET","GRAPHITE"};
+static const u32 theme_source[]={0xe7f0ff,0x9caec8,0x52e3c2,0x0b1325,0x192940,0x354966,0x102337,0x254557,0x29495b,0x0c182b,0x0a1424,0x0b1323,0x8ff8e1,0x493722,0xffd18a,0xffaaaa,0x211522};
+static const u32 theme_colors[4][17]={
+    {0x162b3c,0x465c70,0x006e5c,0xe9f1f7,0xf7fbfd,0xc0d0da,0xe3edf3,0xc5e5e1,0xc4e4df,0xf4f8fc,0xe6eef4,0xffffff,0x007e69,0xffe6b9,0x854700,0xa62b35,0xfbe9ed},
+    {0xe4faf7,0xa1d2d7,0x5ff6da,0x081d2a,0x133543,0x29606a,0x10414d,0x21646c,0x245e68,0x092a37,0x082535,0x0a2737,0xb0fff1,0x4d402b,0xffdc9e,0xffb3bc,0x342332},
+    {0xfff0e2,0xe0b6a3,0xffba70,0x261726,0x412c38,0x7d5356,0x503642,0x754856,0x7c4c4a,0x301f2c,0x291e2a,0x281b29,0xffd5ab,0x6a4328,0xffd794,0xffb9b6,0x42242d},
+    {0xf6f7fa,0xb5b9c3,0xc0e4ff,0x15171d,0x262a32,0x515965,0x343941,0x49515e,0x434d5b,0x20232b,0x1b1e24,0x171a20,0xe8f5ff,0x514735,0xffdc9e,0xffb2b2,0x32232a}
+};
+static u32 themed(u32 c){
+    if(theme>0&&theme<5)for(unsigned i=0;i<17;i++)if(c==theme_source[i])return theme_colors[theme-1][i];
+    return c;
+}
 static u32 color(u32 c){
+    c=themed(c);
     u8 r=c>>16,g=c>>8,b=c;
     if(hw.pixel_format==0)return (u32)r|((u32)g<<8)|((u32)b<<16);
     if(hw.pixel_format==1)return (u32)b|((u32)g<<8)|((u32)r<<16);
@@ -475,17 +491,82 @@ static void draw_format(void){
         text(m+28,yy+93,r.state==RAM_CANCELLED?"PLAN CANCELLED":r.generation?"FAT32 FORMAT VERIFIED":"NO FORMAT REQUEST YET",2,r.generation?teal:ink);
         copy(line,"COMPLETED FORMATS: ",72);number(n,r.generation);append(line,n,72);
         append(line,r.mounted?" / FAT32 MOUNTED":" / NOT MOUNTED",72);text(m+28,yy+126,line,1,muted);
-        text(m+28,yy+150,r.sample?"SAMPLE.TXT PRESENT / READ BACK VERIFIED":r.mounted?"EMPTY ROOT DIRECTORY / VERIFIED":"NO FILES WRITTEN",1,teal);
+        text(m+28,yy+150,r.sample?"SAMPLE.TXT PRESENT / READ BACK VERIFIED":r.mounted?"ROOT DIRECTORY AVAILABLE / F9 FILES":"NO FILES WRITTEN",1,teal);
     }
     text(m+16,yy+215,"PHYSICAL FORMAT / DEFRAGMENTATION / TRIM NOT AVAILABLE",1,muted);
 }
 static void format_command(const char *c){
     if(eq(c,"formatram"))logline(ram_plan()?"RAM FORMAT PLAN: GPT FAT32 / VOLATILE ONLY":"RAM FORMAT PLAN: FAIL");
-    else if(eq(c,"confirmram"))logline(ram_confirm()?"RAM FORMAT: PASS / EMPTY FAT32 MOUNTED":"RAM FORMAT: DENIED OR FAILED");
+    else if(eq(c,"confirmram")){int ok=ram_confirm();if(ok){file_result[0]=0;file_preview[0]=0;}logline(ok?"RAM FORMAT: PASS / EMPTY FAT32 MOUNTED":"RAM FORMAT: DENIED OR FAILED");}
     else if(eq(c,"cancelram"))logline(ram_cancel()?"RAM FORMAT: CANCELLED":"RAM FORMAT: NO PLAN");
     else if(eq(c,"ramfile"))logline(ram_seed()?"RAM SAMPLE: WRITE AND READ PASS":"RAM SAMPLE: DENIED OR FAILED");
     else logline(ram_verify_sample()?"RAM SAMPLE: READ PASS":"RAM SAMPLE: ABSENT OR FAILED");
     view=7;
+}
+
+
+static void draw_files(void){
+    int w=hw.width,h=hw.height,m=w<800?16:32,y=w<800?78:94;
+    FatFile list[FAT_LIST_LIMIT];unsigned count=ram_file_list(list);char n[24],line[72];
+    box(m,y-4,w-2*m,h-y-54,panel);
+    dot_text(m+16,y+14,"FILE MANAGER",5,teal);
+    text(m+16,y+58,"RAM TEST VOLUME ONLY / 8 FILES / 4 KIB EACH / VOLATILE",1,muted);
+    text(m+16,y+82,"F2: RAMNEW NAME.TXT TEXT / RAMEDIT NAME.TXT TEXT",1,ink);
+    text(m+16,y+103,"RAMREAD NAME.TXT / RAMDEL NAME.TXT / RAMLIST",1,ink);
+    box(m+16,y+126,w-2*m-32,256,0x102337);
+    text(m+30,y+138,"NAME",1,muted);text(m+300,y+138,"SIZE / BYTES",1,muted);
+    for(unsigned i=0;i<count&&i<8;i++){
+        int yy=y+165+i*24;text(m+30,yy,list[i].name,1,teal);number(n,list[i].bytes);text(m+300,yy,n,1,ink);
+    }
+    if(!count)text(m+30,y+165,ram_status().mounted?"EMPTY":"F8: FORMAT RAM DISK FIRST",1,muted);
+    copy(line,"FILES: ",72);number(n,count);append(line,n,72);append(line," / 8",72);text(m+16,y+394,line,1,ink);
+    text(m+16,y+420,file_result[0]?file_result:"NO FILE OPERATION YET",1,teal);
+    text(m+16,y+444,file_preview[0]?file_preview:"TEXT PREVIEW / ASCII CLI",1,muted);
+    text(m+16,y+468,"NO SATA / NVME / USB WRITES. FILES LOST AT REBOOT.",1,muted);
+}
+static void draw_appearance(void){
+    int w=hw.width,h=hw.height,m=w<800?16:32,y=w<800?78:94,cw=(w-2*m-64)/5;
+    box(m,y-4,w-2*m,h-y-54,panel);
+    dot_text(m+16,y+14,"APPEARANCE",5,teal);
+    if(w>=1000)dot_text(m+350,y+14,"ТЕМЫ",5,ink);
+    text(m+16,y+58,"ORIGINAL SPARROW PALETTES / WHOLE SYSTEM",1,muted);
+    for(unsigned i=0;i<5;i++){
+        int x=m+16+(cw+8)*(int)i;unsigned prior=theme;theme=i;
+        box(x,y+88,cw,127,0x102337);box(x+8,y+96,cw-16,40,0x29495b);
+        box(x+16,y+104,cw-32,24,teal);text(x+12,y+155,theme_names[i],1,ink);
+        text(x+12,y+180,i==prior?"SELECTED":"PREVIEW",1,muted);theme=prior;
+        if(i==theme){box(x,y+213,cw,3,teal);}
+    }
+    text(m+16,y+245,"1 DARK   2 LIGHT   3 OCEAN   4 SUNSET   5 GRAPHITE",1,ink);
+    char line[72];copy(line,"ACTIVE THEME: ",72);append(line,theme_names[theme],72);
+    text(m+16,y+283,line,2,teal);
+    text(m+16,y+318,"SESSION ONLY. AUTO BY TIME AND PER-ACCOUNT SAVE: PLANNED.",1,muted);
+}
+static void theme_select(unsigned t){if(t<5){theme=t;char line[72];copy(line,"THEME: ",72);append(line,theme_names[t],72);logline(line);view=9;}}
+static int starts(const char*a,const char*b){while(*b)if(*a++!=*b++)return 0;return 1;}
+static int file_command(const char*c){
+    unsigned op=0,off=0;
+    if(starts(c,"ramnew ")){op=1;off=7;}
+    else if(starts(c,"ramedit ")){op=2;off=8;}
+    else if(starts(c,"ramread ")){op=3;off=8;}
+    else if(starts(c,"ramdel ")){op=4;off=7;}
+    else if(eq(c,"ramlist")){copy(file_result,"RAM DIRECTORY LISTED",72);file_preview[0]=0;view=8;logline(file_result);return 1;}
+    else return 0;
+    char name[16];unsigned j=0;const char*t=c+off;
+    while(*t&&*t!=' '&&j<15)name[j++]=*t++;
+    name[j]=0;file_preview[0]=0;
+    if(*t==' ')t++;
+    unsigned n=0;while(t[n])n++;
+    int ok=0;
+    if(j&&j<15){
+        if(op<=2)ok=ram_file_write(name,(const u8*)t,n,op==2);
+        else if(op==3&&!n){
+            usize bytes=0;ok=ram_file_read(name,file_buffer,sizeof(file_buffer),&bytes);
+            if(ok){for(unsigned i=0;i<bytes&&i<70;i++){u8 ch=file_buffer[i];file_preview[i]=ch>=32&&ch<=126?(char)ch:'.';file_preview[i+1]=0;}}
+        }else if(op==4&&!n)ok=ram_file_delete(name);
+    }
+    copy(file_result,ok?(op==1?"RAM CREATE: PASS":op==2?"RAM EDIT: PASS":op==3?"RAM READ: PASS":"RAM DELETE: PASS"):"RAM FILE: DENIED OR FAILED",72);
+    logline(file_result);if(op==3&&ok)logline(file_preview);view=8;return 1;
 }
 
 static void draw(void){
@@ -494,14 +575,22 @@ static void draw(void){
     int m=small?16:32, y=small?78:94;
     box(0,0,w,h,deep);
     /* Handmade desktop wallpaper: layered geometric light, not an external image. */
-    for(int i=0;i<h;i+=4){unsigned t=(unsigned)(i*42/(h?h:1));box(0,i,w,4,((12+t/3)<<16)|((20+t/2)<<8)|(38+t));}
+    for(int i=0;i<h;i+=4){
+        unsigned t=(unsigned)(i*42/(h?h:1)),c;
+        if(theme==1)c=((225+t/3)<<16)|((235+t/4)<<8)|(245+t/5);
+        else if(theme==2)c=((8+t/4)<<16)|((28+t/2)<<8)|(42+t);
+        else if(theme==3)c=((40+t)<<16)|((19+t/3)<<8)|(35+t/2);
+        else if(theme==4)c=((23+t/2)<<16)|((25+t/2)<<8)|(31+t/2);
+        else c=((12+t/3)<<16)|((20+t/2)<<8)|(38+t);
+        box(0,i,w,4,c);
+    }
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.13  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.14  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
-    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT"};
-    for(unsigned i=0;i<8;i++){int tw=(w-2*m)/8;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
+    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK"};
+    for(unsigned i=0;i<10;i++){int tw=(w-2*m)/10;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
 
     if(view==0){
         dot_text(m+2,y+2,"INDEPENDENT CORE",small?3:4,ink);
@@ -554,7 +643,7 @@ static void draw(void){
         copy(a,"STACK GUARD FAULTS: ",72);number(n,v.guard_faults);append(a,n,72);text(m+16,y+356,a,1,teal);
         text(m+16,y+382,"OWN GDT / IDT / TSS / CR3. ALL MAPPINGS SUPERVISOR.",1,teal);
         text(m+16,y+408,"PIT IRQ0 ACTIVE. OTHER LEGACY IRQS MASKED.",1,muted);
-    }else if(view==3)draw_tasks();else if(view==4)draw_users();else if(view==5)draw_apps();else if(view==6)draw_disks();else draw_format();
+    }else if(view==3)draw_tasks();else if(view==4)draw_users();else if(view==5)draw_apps();else if(view==6)draw_disks();else if(view==7)draw_format();else if(view==8)draw_files();else draw_appearance();
 }
 static int parse_u(const char **s,u64 *n){*n=0;unsigned c=0;while(**s>='0'&&**s<='9'){if(c++>=8)return 0;*n=*n*10+(unsigned)(*(*s)++-'0');}return c!=0;}
 static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)||!*s){logline("USE CALC 12+30");return;}op=*s++;if(!parse_u(&s,&b)||*s){logline("USE CALC 12+30");return;}
@@ -567,7 +656,13 @@ static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
     if(eq(cmd,"formatram")||eq(cmd,"confirmram")||eq(cmd,"cancelram")||eq(cmd,"ramfile")||eq(cmd,"ramcheck"))format_command(cmd);
     else if(ram_status().state==RAM_PLANNED){ram_cancel();logline("RAM FORMAT: CANCELLED / REENTER COMMAND");}
-    else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");}
+    else if(file_command(cmd)){}
+    else if(eq(cmd,"theme dark"))theme_select(0);
+    else if(eq(cmd,"theme light"))theme_select(1);
+    else if(eq(cmd,"theme ocean"))theme_select(2);
+    else if(eq(cmd,"theme sunset"))theme_select(3);
+    else if(eq(cmd,"theme graphite"))theme_select(4);
+    else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");logline("RAMNEW RAMEDIT RAMREAD RAMDEL RAMLIST / F9; F10 THEMES");}
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
     else if(eq(cmd,"mem"))memory_info();
     else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
@@ -613,7 +708,7 @@ static void execute(void){
 static void keychar(char c){
     if(c=='\r'||c=='\n'){if(view!=1)view=1;execute();draw();return;}
     if(c==8||c==127){if(cmdlen)cmd[--cmdlen]=0;draw();return;}
-    if(c>=32&&c<=126){if(view!=1)view=1;if(cmdlen<56){if(c>='A'&&c<='Z')c+=32;cmd[cmdlen++]=c;cmd[cmdlen]=0;}draw();}
+    if(c>=32&&c<=126){if(view!=1)view=1;if(cmdlen<56){if(c>='A'&&c<='Z'){unsigned spaces=0;for(unsigned i=0;i<cmdlen;i++)if(cmd[i]==' ')spaces++;if(spaces<2||(!starts(cmd,"ramnew ")&&!starts(cmd,"ramedit ")))c+=32;}cmd[cmdlen++]=c;cmd[cmdlen]=0;}draw();}
 }
 static const char keys[128]={
  [2]='1',[3]='2',[4]='3',[5]='4',[6]='5',[7]='6',[8]='7',[9]='8',[10]='9',[11]='0',[12]='-',[13]='=',[14]=8,
@@ -624,13 +719,13 @@ static const char keys[128]={
 static void scan(u8 k){
     if(k==0xe0){e0=1;return;}if(e0){e0=0;return;}
     if(k==42||k==54){shift_down=1;return;}if(k==170||k==182){shift_down=0;return;}if(k&0x80)return;
-    if(k>=59&&k<=66){if(k!=60&&k!=66&&ram_status().state==RAM_PLANNED){ram_cancel();logline("RAM FORMAT: CANCELLED");}view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
-    char c=keys[k];if(view==6&&(c=='r'||c=='a'||c=='f'||(c>='1'&&c<='4'))){disk_command(c);draw_disks();return;}if(view==5&&(c=='h'||c=='c'||c=='t'||c=='s'||c=='f')){app_command(c);draw_apps();return;}if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u'||c=='b'||c=='x')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';if(c)keychar(c);
+    if(k>=59&&k<=68){if(k!=60&&k!=66&&ram_status().state==RAM_PLANNED){ram_cancel();logline("RAM FORMAT: CANCELLED");}view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
+    char c=keys[k];if(view==9&&c>='1'&&c<='5'){theme_select((unsigned)(c-'1'));draw();return;}if(view==6&&(c=='r'||c=='a'||c=='f'||(c>='1'&&c<='4'))){disk_command(c);draw_disks();return;}if(view==5&&(c=='h'||c=='c'||c=='t'||c=='s'||c=='f')){app_command(c);draw_apps();return;}if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u'||c=='b'||c=='x')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';else if(shift_down&&c>='a'&&c<='z')c-=32;else if(shift_down&&c=='-')c='_';if(c)keychar(c);
 }
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.13\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.14\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -673,7 +768,7 @@ void kernel_main(const BootInfo *info){
         for(;;)__asm__ volatile("cli; hlt");
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
-    logline("SPARROW OS 0.13 / NATIVE X86-64");
+    logline("SPARROW OS 0.14 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){

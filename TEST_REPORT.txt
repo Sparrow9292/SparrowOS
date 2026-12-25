@@ -1,11 +1,9 @@
-Sparrow OS 0.13 — Developer Preview
-2026-12-25
-Host build: GCC/GNU ld freestanding PE x64; no included runtime from another OS.
-Two clean builds produced identical SHA-256 for EFI, RAW boot/data images, SPX packages; VDI virtual content equals boot RAW.
-Host UBSan checks PASS: memory allocator, SPX parser, FAT reader, disk registry, USB protocol, RAM formatter.
-RAM host check verifies explicit confirmation and cancellation, GPT entry table CRC and backup, mirrored FAT sectors, sample write/read and erasure; no external I/O.
-QEMU/OVMF x86-64: qemu64 256 MiB raw, Nehalem 512 MiB VDI. Both complete smoke suites passed; 289 dynamic jobs created/reaped, previous read-only SATA HDD/SSD, NVMe and USB external test content validated before and after the RAM-format cycle. Test confirms deny without plan, preview, confirm, sample write/read, cancellation preservation, deny after cancel, repeated format, sample absent, external read regression. The raw images and VDI hashes were unchanged. Screenshots are actual QEMU framebuffer captures.
-The RAM object is volatile; no physical disk writes and no real formatting/defrag/TRIM. Accounts are a requirements/design document, not working authentication.
+Sparrow OS 0.14 — Developer Preview, 2026-12-26 local
+Original freestanding x86-64 PE EFI; no other OS runtime.
+Two clean builds produced identical SHA-256 for EFI, RAW boot/data images, SPX packages; VDI virtual content equals boot RAW. All source image hashes unchanged after QEMU tests.
+Host UBSan checks PASS: memory allocator, SPX parser, FAT reader, disk registry, USB protocol, RAM formatter and bounded multi-file CRUD (8 files, binary 4096 bytes, 513 bytes, zero-length file, duplicate/path/replacement/capacity rejections, independent contents, delete/reuse, write refused during pending format and repeat format).
+QEMU/OVMF x86-64 tests PASS: qemu64 256 MiB RAW and Nehalem 512 MiB VDI. Prior 289 dynamic jobs created/reaped, physical allocation baseline preserved, separate SATA/NVMe/USB sample app execution, FAT fragmentation analysis and confirmed RAM format/cancel/reformat. Native file manager: create two files, reject duplicate, edit/read first, delete second and verify absence while first remains. Five original themes changed via F10, and F9 light theme verified visually. Screenshots are actual VM framebuffer captures.
+RAM-only writes, bounded 8 files x 4096 bytes, root only, volatile. No physical writes, real format, defrag/TRIM, persistent accounts, automatic theme switching or saved profile theme.
 
 --- RAW / qemu64 ---
 PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
@@ -22,6 +20,7 @@ PASS: background CPL3 #UD removed only its job, other user job and kernel worker
 PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped
 PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed
 PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression
+PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10
 PASS: deliberate invalid opcode caught; diagnostic panic screen, no reboot
 
 --- VDI / Nehalem ---
@@ -39,4 +38,5 @@ PASS: background CPL3 #UD removed only its job, other user job and kernel worker
 PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped
 PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed
 PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression
+PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10
 PASS: deliberate general protection fault with hardware error code caught; diagnostic panic screen, no reboot

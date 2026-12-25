@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.13.vdi' if disk_format=='vdi' else 'SparrowOS-0.13.img')
+disk=r/'build'/('SparrowOS-0.14.vdi' if disk_format=='vdi' else 'SparrowOS-0.14.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -42,6 +42,7 @@ def type_text(proc,s):
         if c==' ':key(proc,'spc')
         elif c=='\n':key(proc,'ret')
         elif c=='+':key(proc,'shift','equal')
+        elif c=='.':key(proc,'dot')
         else:key(proc,c)
 with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
     t=pathlib.Path(tmp);v=t/'vars.fd';shutil.copyfile(vars_file,v);serial=t/'serial.log'
@@ -57,12 +58,12 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
         args+=['-device','usb-ehci,id=ehci','-device','usb-storage,drive=bootdisk,bus=ehci.0,port=1,bootindex=1,removable=on']
     else:
         args+=['-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
-               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.13.img"}',
+               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.14.img"}',
                '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
-               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.13.img"}',
+               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.14.img"}',
                '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST',
                '-device','usb-ehci,id=ehci',
-               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.13.img"}',
+               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.14.img"}',
                '-device','usb-storage,drive=usbdrive,bus=ehci.0,port=1,removable=on']
     args+=['-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
@@ -291,6 +292,29 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
                 time.sleep(.15)
             else:raise RuntimeError('External read regression after RAM format')
             print('PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression',flush=True)
+            ram_command('ramnew note.txt first text',b'RAM CREATE: PASS','files-created')
+            ram_command('ramnew second.txt another',b'RAM CREATE: PASS')
+            ram_command('ramnew note.txt duplicate',b'RAM FILE: DENIED OR FAILED')
+            ram_command('ramedit note.txt revised text',b'RAM EDIT: PASS')
+            ram_command('ramread note.txt',b'revised text','files-edited')
+            ram_command('ramdel second.txt',b'RAM DELETE: PASS','files-deleted')
+            ram_command('ramread second.txt',b'RAM FILE: DENIED OR FAILED')
+            ram_command('ramread note.txt',b'RAM READ: PASS')
+            key(proc,'f10');wait_text(proc,serial,b'VIEW 9',15)
+            for digit,name in [('2','LIGHT'),('3','OCEAN'),('4','SUNSET'),('5','GRAPHITE'),('1','DARK')]:
+                before=len(serial.read_bytes());key(proc,digit)
+                deadline=time.monotonic()+10
+                while time.monotonic()<deadline:
+                    if ('THEME: '+name).encode() in serial.read_bytes()[before:]:break
+                    time.sleep(.15)
+                else:raise RuntimeError('Missing theme '+name)
+                time.sleep(.3)
+                qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build'/('theme-'+name.lower()+'.ppm'))}})
+                if name=='LIGHT':
+                    key(proc,'f9');time.sleep(.4)
+                    qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/files-light.ppm')}})
+                    key(proc,'f10')
+            print('PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

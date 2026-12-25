@@ -12,4 +12,10 @@ int ram_cancel(void);
 int ram_confirm(void);
 int ram_seed(void);
 int ram_verify_sample(void);
+#define RAM_FILE_LIMIT 8u
+#define RAM_FILE_BYTES 4096u
+int ram_file_write(const char *name,const u8 *data,usize length,int replace);
+int ram_file_read(const char *name,u8 *data,usize capacity,usize *length);
+int ram_file_delete(const char *name);
+unsigned ram_file_list(FatFile out[FAT_LIST_LIMIT]);
 #endif

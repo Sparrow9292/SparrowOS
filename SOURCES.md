@@ -16,3 +16,5 @@
 0.12: Intel EHCI 1.0 specification (https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/ehci-specification-for-usb.pdf), USB-IF Mass Storage Bulk-Only Transport (https://www.usb.org/sites/default/files/usbmassbulk_10.pdf). Оригинальные USB enumeration, QH/qTD, BOT/SCSI и анализ FAT-цепочки разработаны отдельно для Sparrow OS; сторонние драйверы и средства тестирования не включены.
 
 0.13: оригинальное создание защитного MBR, двух GPT-заголовков/таблиц, FAT32 BPB и FSInfo, зеркальных FAT, изолированного RAM-носителя и подтверждения F8. Основано на опубликованных форматах UEFI Media Access из списка выше. Никакой сторонний исходный код форматирования или криптографии не включён.
+
+0.14: оригинальные ограниченные операции FAT32, RAM-откат и пять палитр Sparrow. Нет стороннего исходного кода, шрифтов или тем Apple.
