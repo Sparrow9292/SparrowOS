@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.8.vdi' if disk_format=='vdi' else 'SparrowOS-0.8.img')
+disk=r/'build'/('SparrowOS-0.9.vdi' if disk_format=='vdi' else 'SparrowOS-0.9.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -188,6 +188,25 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             print('PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces',flush=True)
             key(proc,'f5');time.sleep(.2)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/background-stopped.ppm')}})
+            key(proc,'f6');wait_text(proc,serial,b'VIEW 5',15)
+            key(proc,'h');wait_text(proc,serial,b'APP OUTPUT: HELLO FROM SPARROW APP',20)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/app-hello.ppm')}})
+            key(proc,'c');wait_text(proc,serial,b'APP OUTPUT: CALC RESULT: 42',20)
+            wait_text(proc,serial,b'BAD USER POINTERS: 3',15)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/app-calc.ppm')}})
+            key(proc,'t');wait_text(proc,serial,b'SPX LOADER TEST: PASS',25)
+            for marker in (b'APP LOADED: 6',b'APP FINISHED: 6',b'FORMAT REJECTIONS: 12',b'BAD USER POINTERS: 6',b'APP TIMEOUTS: 1',b'APP FAULTS: 1',b'APP TEST PASSES: 1'):
+                wait_text(proc,serial,marker,20)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/app-test.ppm')}})
+            key(proc,'f2');type_text(proc,'procs\n')
+            for mark in (b'PROCESSES CREATED: 286',b'PROCESSES REAPED: 286'):
+                wait_text(proc,serial,mark,20)
+            type_text(proc,'mem\n')
+            deadline=time.monotonic()+15
+            while serial.read_bytes().count(b'LIVE ALLOCATIONS: 6')<5:
+                if time.monotonic()>deadline:raise RuntimeError('SPX memory check missing')
+                time.sleep(.1)
+            print('PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

@@ -191,14 +191,14 @@ static int user_load(u64 pa,const u8 *src,usize n){
 }
 /* Exactly four private tables per process. All user pages fit one PT.
  * Kernel mappings, including the already-built supervisor scratch path, are shared. */
-int vm_user_create(UserSpace *out,const u8*program,usize length){
-    if(!out||out->cr3||!program||!length||length>4096||!vm_registers_verify())return 0;
+int vm_user_create_image(UserSpace *out,const u8*program,usize length,const u8*initial,usize init_len){
+    if(!out||out->cr3||!program||!length||length>4096||init_len>4096||(init_len&&!initial)||!vm_registers_verify())return 0;
     unsigned a=(USER_CODE>>39)&511,b=(USER_CODE>>30)&511,c=(USER_CODE>>21)&511;
     if((*root)[a]&P||!leaf(ALIAS,0)||(*leaf(ALIAS,0)&P))return 0;
     u64*t[4]={0};u64 code=0,data=0,stack=0;
     for(unsigned i=0;i<4;i++){t[i]=new_table();if(!t[i])goto fail;}
     code=phys_alloc(1);data=phys_alloc(1);stack=phys_alloc(1);
-    if(!code||!data||!stack||!user_load(code,program,length)||!user_load(data,0,0)||!user_load(stack,0,0))goto fail;
+    if(!code||!data||!stack||!user_load(code,program,length)||!user_load(data,initial,init_len)||!user_load(stack,0,0))goto fail;
     for(unsigned i=0;i<512;i++)t[0][i]=(*root)[i];
     t[0][a]=(u64)t[1]|P|W|4;t[1][b]=(u64)t[2]|P|W|4;t[2][c]=(u64)t[3]|P|W|4;
     t[3][(USER_CODE>>12)&511]=code|P|4;
@@ -212,6 +212,25 @@ fail:
     if(stack){user_load(stack,0,0);phys_free(stack,1);}
     for(unsigned i=0;i<4;i++)if(t[i])release_table(t[i]);
     return 0;
+}
+int vm_user_create(UserSpace *out,const u8*program,usize length){
+    return vm_user_create_image(out,program,length,0,0);
+}
+/* Copy only a validated range of the current process's declared data segment.
+ * Use a supervisor-only read-only alias of its known physical page, rather
+ * than dereference a caller-provided virtual pointer. IRQs are masked by INT81. */
+int vm_user_copy_data(const UserSpace *s,u64 addr,usize n,usize limit,u8 *dest){
+    if(!s||!s->cr3||!dest||!n||limit>4096||addr<USER_DATA)return 0;
+    u64 off=addr-USER_DATA,cr3;
+    if(off>limit||n>limit-off)return 0;
+    __asm__ volatile("mov %%cr3,%0":"=r"(cr3));
+    if((cr3&ADDR)!=s->cr3)return 0;
+    u64 e=((u64*)s->tables[2])[(USER_DATA>>12)&511];
+    if((e&ADDR)!=s->data_phys||(e&(P|W|4|NX))!=(P|W|4|NX))return 0;
+    if(!map_page(ALIAS,s->data_phys,NX))return 0;
+    volatile const u8 *src=(volatile const u8*)ALIAS;
+    for(usize i=0;i<n;i++)dest[i]=src[off+i];
+    return unmap_page(ALIAS);
 }
 int vm_user_destroy(UserSpace *s){
     if(!s||!s->cr3||!vm_registers_verify()||s->cr3==(u64)root)return 0;

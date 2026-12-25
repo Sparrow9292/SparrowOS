@@ -25,7 +25,10 @@ cpu_enter_user:
     pushq $0x2b
     pushq 16(%r11)
     cmpq $3,56(%r11)
+    je 10f
+    cmpq $5,56(%r11)
     jne 8f
+10:
     pushq $0x202
     jmp 9f
 8:  pushq $2

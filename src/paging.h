@@ -13,6 +13,8 @@ VmStats vm_stats(void);
 #define USER_STACK_TOP (USER_STACK+4096ULL)
 typedef struct {u64 cr3,code_phys,data_phys,stack_phys,tables[3];} UserSpace;
 int vm_user_create(UserSpace *out,const u8 *program,usize length);
+int vm_user_create_image(UserSpace *out,const u8 *program,usize length,const u8 *initial,usize init_len);
+int vm_user_copy_data(const UserSpace *space,u64 addr,usize n,usize limit,u8 *dest);
 int vm_user_destroy(UserSpace *space);
 int vm_user_read_marker(const UserSpace *space,u64 *value);
 

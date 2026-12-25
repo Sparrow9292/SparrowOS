@@ -4,10 +4,11 @@
 #include "exceptions.h"
 #include "memory.h"
 #include "scheduler.h"
+#include "app.h"
 typedef struct {u64 root,ip,stack,pid,previous,probe,next,mode;} RunArgs;
 typedef UserFrame CallFrame;
 _Static_assert(sizeof(CallFrame)==160,"user interrupt frame");
-typedef struct {UserSpace space;u64 marker,status,pid;} Process;
+typedef struct {UserSpace space;u64 marker,status,pid;u32 code_len,data_mem;} Process;
 extern const u8 user_program_start[],user_program_end[],user_kernel_fault[],user_kernel_resume[],user_spin_loop[],user_spin_end[];
 extern u64 cpu_enter_user(const RunArgs *);
 u64 user_saved_rsp,user_saved_cr3;
@@ -32,6 +33,12 @@ static unsigned bg_slots[2],bg_index,bg_alive[2],bg_entered[2],bg_fault_test;
 static UserFrame bg_frames[2];
 static u64 bg_root,bg_ticks[2],bg_dispatch[2],bg_work[2],bg_slices[2],bg_faults,bg_passes,bg_main_ticks,bg_kernel_work[2];
 static int bg_ok;
+static volatile unsigned app_active;
+static u64 app_loaded,app_finished,app_rejected,app_bad_pointers,app_timeouts,app_faults,app_last_pid,app_last_status,app_passes,app_ticks;
+static int app_ok;
+static char app_output[APP_MAX_OUTPUT+1],app_name[16];
+extern const u8 app_hello_start[],app_hello_end[],app_calc_start[],app_calc_end[],app_spin_start[],app_spin_end[],app_fault_start[],app_fault_end[];
+
 static PhysStats bg_phys;
 static VmStats bg_vm;
 static ScheduleStats bg_baseline;
@@ -75,22 +82,31 @@ int user_syscall_dispatch(CallFrame*f){
     u64 cr3;__asm__ volatile("mov %%cr3,%0":"=r"(cr3));
     if((cr3&0x000ffffffffff000ULL)!=p[current].space.cr3||f->cs!=0x33||f->ss!=0x2b||
        (f->rflags&0x3000)||f->rsp<USER_STACK||f->rsp>USER_STACK_TOP||
-       f->rip<USER_CODE||f->rip>=USER_CODE+(u64)(user_program_end-user_program_start)){
+       f->rip<USER_CODE||f->rip>=USER_CODE+(app_active?p[current].code_len:(u64)(user_program_end-user_program_start))){
         user_status=255;return 1;
     }
     syscalls++;
     if(f->rax==0)f->rax=p[current].pid;
     else if(f->rax==1)f->rax=f->rdi+f->rsi;
     else if(f->rax==2){user_status=f->rdi;return 1;}
-    else{unknown++;f->rax=(u64)-38LL;}
+    else if(f->rax==3&&app_active){
+        u8 buf[APP_MAX_OUTPUT];u64 n=f->rsi;
+        if(!n||n>sizeof(buf)){app_bad_pointers++;f->rax=(u64)-22LL;return 0;}
+        if(!vm_user_copy_data(&p[current].space,f->rdi,(usize)n,p[current].data_mem,buf)){
+            app_bad_pointers++;f->rax=(u64)-14LL;return 0;
+        }
+        for(usize i=0;i<n;i++)if(buf[i]<32||buf[i]>126){f->rax=(u64)-22LL;return 0;}
+        for(usize i=0;i<n;i++)app_output[i]=(char)buf[i];
+        app_output[n]=0;f->rax=n;
+    }else{unknown++;f->rax=(u64)-38LL;}
     return 0;
 }
 int user_exception(u64 vector,u64 error,u64*rip,u64 cs,u64 address){
     if(!active||(cs&3)!=3)kernel_exception(vector,error,*rip,address);
-    if(vector==14&&error==5&&address==(u64)&supervisor_probe&&*rip==USER_CODE+(u64)(user_kernel_fault-user_program_start)){
+    if(!app_active&&vector==14&&error==5&&address==(u64)&supervisor_probe&&*rip==USER_CODE+(u64)(user_kernel_fault-user_program_start)){
         denied++;*rip=USER_CODE+(u64)(user_kernel_resume-user_program_start);return 0;
     }
-    contained++;user_status=128+vector;return 1;
+    contained++;if(app_active)app_faults++;user_status=128+vector;return 1;
 }
 /* The first two slots are persistent diagnostic address spaces. The remaining
  * six hold separately allocated, finite user jobs with monotonic process IDs.
@@ -180,6 +196,14 @@ done:
  * interrupt handler or syscall is suspended: the full frame is copied out
  * before CR3 changes. No floating-point/SIMD state is supported yet. */
 UserFrame *user_timer_tick(UserFrame *f){
+    if(app_active&&active){
+        u64 cr3;__asm__ volatile("mov %%cr3,%0":"=r"(cr3));
+        if((cr3&0x000ffffffffff000ULL)!=p[current].space.cr3||f->cs!=0x33||f->ss!=0x2b||
+           !(f->rflags&0x200)||(f->rflags&0x3000)||f->rsp<USER_STACK||f->rsp>USER_STACK_TOP||
+           f->rip<USER_CODE||f->rip>=USER_CODE+p[current].code_len){user_status=254;return 0;}
+        if(++app_ticks>=10){user_status=124;app_timeouts++;return 0;}
+        return f;
+    }
     if(!preempt_active||!active||(f->cs&3)!=3){
         kernel_exception(32,0,f->rip,0);
     }
@@ -321,6 +345,92 @@ int user_bg_stop(void){
     bg_ok=ok;if(ok)bg_passes++;
 done:
     irq_restore(irq);return ok;
+}
+static void app_set_name(const char *n){
+    unsigned i=0;for(;i<sizeof(app_name)-1&&n[i];i++)app_name[i]=n[i];
+    for(;i<sizeof(app_name);i++)app_name[i]=0;
+}
+static void app_catalog(unsigned index,const u8 **file,usize *len,const char **name){
+    const u8 *start=0,*end=0;
+    switch(index){
+    case 0:start=app_hello_start;end=app_hello_end;*name="HELLO.SPX";break;
+    case 1:start=app_calc_start;end=app_calc_end;*name="CALC.SPX";break;
+    case 2:start=app_spin_start;end=app_spin_end;*name="SPIN.SPX";break;
+    case 3:start=app_fault_start;end=app_fault_end;*name="FAULT.SPX";break;
+    default:*name="UNKNOWN";break;
+    }
+    *file=start;*len=start?(usize)(end-start):0;
+}
+static int app_run_blob(const u8 *file,usize len,const char *name,u64 expected){
+    AppImage img;
+    if(!app_parse(file,len,&img)){app_rejected++;return 0;}
+    if(!ready||broken||active||live||bg_enabled||next_pid==~0ULL)return 0;
+    unsigned i=2;PhysStats ph=phys_stats();VmStats vm=vm_stats();
+    if(!vm_user_create_image(&p[i].space,img.code,img.code_len,img.data,img.data_len))return 0;
+    p[i].pid=next_pid++;p[i].code_len=img.code_len;p[i].data_mem=img.data_mem;
+    created++;live++;if(live>peak)peak=live;
+    app_loaded++;app_last_pid=p[i].pid;app_set_name(name);
+    for(unsigned j=0;j<sizeof(app_output);j++)app_output[j]=0;
+    app_ticks=0;RunArgs a={p[i].space.cr3,USER_CODE+img.entry,USER_STACK_TOP,p[i].pid,0,0,0,5};
+    current=i;active=1;app_active=1;runs++;user_status=255;
+    u64 status=cpu_enter_user(&a);app_active=0;active=0;
+    p[i].status=status;app_last_status=status;
+    int ok=status==expected&&vm_registers_verify();
+    if(!reap(i,0))ok=0;else app_finished++;
+    return ok&&same_usage(ph,vm);
+}
+static int output_is(const char*s){
+    unsigned i=0;for(;s[i]&&i<APP_MAX_OUTPUT;i++)if(app_output[i]!=s[i])return 0;
+    return app_output[i]==s[i];
+}
+int user_app_launch(unsigned index){
+    if(index>3||!scheduler_stats().ticks)return 0;
+    u64 irq=irq_save();const u8 *file;usize len;const char *name;
+    app_catalog(index,&file,&len,&name);
+    u64 bad=app_bad_pointers,fault=app_faults,timeout=app_timeouts;
+    int ok=app_run_blob(file,len,name,index==2?124:index==3?134:0);
+    if(index==0)ok=ok&&output_is("HELLO FROM SPARROW APP");
+    if(index==1)ok=ok&&output_is("CALC RESULT: 42")&&app_bad_pointers==bad+3;
+    if(index==2)ok=ok&&app_timeouts==timeout+1&&app_ticks==10;
+    if(index==3)ok=ok&&app_faults==fault+1;
+    irq_restore(irq);return ok;
+}
+/* Real in-kernel format rejection tests before any allocation or execution. */
+int user_app_selftest(void){
+    if(!ready||active||live||bg_enabled)return 0;
+    u64 irq=irq_save(),rejected=app_rejected,loaded=app_loaded,finished=app_finished;
+    PhysStats ph=phys_stats();VmStats vm=vm_stats();const u8 *file;usize len;const char *name;
+    app_catalog(0,&file,&len,&name);
+    u8 copy[256];if(len+1>sizeof(copy)){irq_restore(irq);return 0;}
+    unsigned offsets[]={0,4,6,8,12,16,20,24,28,32};
+    int ok=1;
+    for(unsigned k=0;k<sizeof(offsets)/sizeof(offsets[0]);k++){
+        for(usize j=0;j<len;j++)copy[j]=file[j];
+        unsigned at=offsets[k];
+        if(at==20)copy[22]=0xff;else copy[at]^=at==24?0x80:at==16?0x80:0xff;
+        AppImage bad;
+        if(app_parse(copy,len,&bad)){ok=0;continue;}
+        if(app_run_blob(copy,len,"BAD",0)||!same_usage(ph,vm))ok=0;
+    }
+    if(app_run_blob(file,len-1,"SHORT",0))ok=0;
+    for(usize j=0;j<len;j++)copy[j]=file[j];
+    copy[len]=0;
+    if(app_run_blob(copy,len+1,"EXTRA",0))ok=0;
+    ok=ok&&app_rejected==rejected+12&&app_loaded==loaded&&same_usage(ph,vm);
+    irq_restore(irq);
+    /* Run independent binaries; timeout and fault must not interrupt next app. */
+    ok=ok&&user_app_launch(2)&&user_app_launch(3)&&user_app_launch(0)&&user_app_launch(1);
+    irq=irq_save();ok=ok&&app_loaded==loaded+4&&app_finished==finished+4&&same_usage(ph,vm);
+    app_ok=ok;if(ok)app_passes++;
+    irq_restore(irq);return ok;
+}
+AppStats user_app_stats(void){
+    u64 irq=irq_save();AppStats s={0};
+    s.loaded=app_loaded;s.finished=app_finished;s.rejected=app_rejected;s.bad_pointers=app_bad_pointers;
+    s.timeouts=app_timeouts;s.faults=app_faults;s.last_pid=app_last_pid;s.last_status=app_last_status;s.test_passes=app_passes;s.last_ticks=app_ticks;s.ok=app_ok;
+    for(unsigned i=0;i<sizeof(s.output);i++)s.output[i]=app_output[i];
+    for(unsigned i=0;i<sizeof(s.name);i++)s.name[i]=app_name[i];
+    irq_restore(irq);return s;
 }
 UserStats user_stats(void){
     u64 irq=irq_save();UserStats s={0};

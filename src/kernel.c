@@ -299,6 +299,47 @@ static void draw_users(void){
     copy(line,"BG SLICES A/B: ",72);number(n,q.bg_slices[0]);append(line,n,72);append(line," / ",72);number(n,q.bg_slices[1]);append(line,n,72);append(line,"   FAULTS: ",72);number(n,q.bg_faults);append(line,n,72);text(m+16,rows+391,line,1,ink);
     text(m+16,rows+413,q.bg_ok?"[ PASS ] BACKGROUND STOP / MEMORY RECLAIM":"B: START / STOP   X: FAULT TEST",1,q.bg_ok?teal:muted);
 }
+static void app_info(void){
+    AppStats q=user_app_stats();char line[72],n[24];
+    copy(line,"APP LOADED: ",72);number(n,q.loaded);append(line,n,72);logline(line);
+    copy(line,"APP FINISHED: ",72);number(n,q.finished);append(line,n,72);logline(line);
+    copy(line,"FORMAT REJECTIONS: ",72);number(n,q.rejected);append(line,n,72);logline(line);
+    copy(line,"BAD USER POINTERS: ",72);number(n,q.bad_pointers);append(line,n,72);logline(line);
+    copy(line,"APP TIMEOUTS: ",72);number(n,q.timeouts);append(line,n,72);logline(line);
+    copy(line,"APP FAULTS: ",72);number(n,q.faults);append(line,n,72);logline(line);
+    copy(line,"APP TEST PASSES: ",72);number(n,q.test_passes);append(line,n,72);logline(line);
+    copy(line,"APP OUTPUT: ",72);append(line,q.output,72);logline(line);
+    copy(line,"APP EXIT STATUS: ",72);number(n,q.last_status);append(line,n,72);logline(line);
+}
+static void app_command(char c){
+    if(c=='t'){logline(user_app_selftest()?"SPX LOADER TEST: PASS":"SPX LOADER TEST: FAIL");app_info();return;}
+    unsigned index=c=='h'?0:c=='c'?1:c=='s'?2:3;
+    logline(user_app_launch(index)?"SPX APP RUN: PASS":"SPX APP RUN: FAIL");app_info();
+}
+static void draw_apps(void){
+    int w=hw.width,h=hw.height,m=w<800?16:32,y=w<800?78:94,cw=(w-2*m-48)/3;
+    AppStats q=user_app_stats();char n[24],line[72];
+    box(m,y-4,w-2*m,h-y-54,panel);
+    text(m+16,y+15,"SPARROW APPLICATION CENTER",2,ink);
+    text(m+16,y+43,"SPX1 / NATIVE X86-64 / SEPARATE EXECUTABLE PACKAGES",1,teal);
+    number(n,q.loaded);card(m+16,y+62,cw,84,"LOADED",n,"VALIDATED SPX PACKAGES");
+    number(n,q.finished);card(m+24+cw,y+62,cw,84,"FINISHED",n,"ADDRESS SPACES REAPED");
+    number(n,q.rejected);card(m+32+2*cw,y+62,cw,84,"REJECTED FILES",n,"INVALID FORMAT / CRC");
+    int rows=y+165;
+    text(m+16,rows,"BOOT APPLICATION CATALOG  /  KEYBOARD",1,muted);
+    box(m+16,rows+22,cw+cw/2,80,0x102337);text(m+28,rows+35,"H  HELLO.SPX",2,ink);text(m+28,rows+63,"GREETING + ZERO-FILLED DATA",1,teal);
+    int xx=m+24+cw+cw/2;
+    box(xx,rows+22,cw+cw/2,80,0x102337);text(xx+12,rows+35,"C  CALC.SPX",2,ink);text(xx+12,rows+63,"INTEGER CALCULATION + COPY CHECK",1,teal);
+    text(m+16,rows+118,"T: FULL LOADER TEST    S: TIMER LIMIT    F: ISOLATED FAULT",1,muted);
+    copy(line,"LAST APP: ",72);append(line,q.name[0]?q.name:"NONE",72);append(line,"   PID: ",72);number(n,q.last_pid);append(line,n,72);text(m+16,rows+149,line,1,ink);
+    box(m+16,rows+172,w-2*m-32,72,0x102337);
+    text(m+28,rows+185,"APPLICATION OUTPUT",1,muted);text(m+28,rows+208,q.output[0]?q.output:"(NO OUTPUT)",2,teal);
+    copy(line,"INVALID POINTER REQUESTS: ",72);number(n,q.bad_pointers);append(line,n,72);text(m+16,rows+262,line,1,teal);
+    copy(line,"TIMER STOPS: ",72);number(n,q.timeouts);append(line,n,72);append(line,"   USER FAULTS: ",72);number(n,q.faults);append(line,n,72);text(m+16,rows+284,line,1,ink);
+    copy(line,"LAST EXIT: ",72);number(n,q.last_status);append(line,n,72);append(line,"   LOADER TEST PASSES: ",72);number(n,q.test_passes);append(line,n,72);text(m+16,rows+306,line,1,ink);
+    text(m+16,rows+331,q.ok?"[ PASS ] FORMAT / DATA COPY / TIMER / FAULT / MEMORY":"T: RUN FULL LOADER SELF TEST",1,q.ok?teal:muted);
+    text(m+16,rows+353,"PACKAGED FILES IN BOOT CATALOG. NO DISK FILESYSTEM YET.",1,muted);
+}
 static void draw(void){
     if(!hw.frame)return;
     int w=hw.width,h=hw.height,small=w<800;
@@ -309,11 +350,11 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.8  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.9  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
-    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS"};
-    for(unsigned i=0;i<5;i++){int tx=m+(int)i*(small?126:154);box(tx,h-33,small?118:144,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
-    text(w-132,h-25,"LOCAL CORE",1,teal);
+    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS"};
+    for(unsigned i=0;i<6;i++){int tw=small?((w-2*m)/6):154;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
+    if(w>=1100)text(w-132,h-25,"LOCAL CORE",1,teal);
     if(view==0){
         text(m,y,"INDEPENDENT CORE",small?2:3,ink);
         text(m,y+33,"ORIGINAL KERNEL / NO HOST OS",1,teal);
@@ -365,7 +406,7 @@ static void draw(void){
         copy(a,"STACK GUARD FAULTS: ",72);number(n,v.guard_faults);append(a,n,72);text(m+16,y+356,a,1,teal);
         text(m+16,y+382,"OWN GDT / IDT / TSS / CR3. ALL MAPPINGS SUPERVISOR.",1,teal);
         text(m+16,y+408,"PIT IRQ0 ACTIVE. OTHER LEGACY IRQS MASKED.",1,muted);
-    }else if(view==3)draw_tasks();else draw_users();
+    }else if(view==3)draw_tasks();else if(view==4)draw_users();else draw_apps();
 }
 static int parse_u(const char **s,u64 *n){*n=0;unsigned c=0;while(**s>='0'&&**s<='9'){if(c++>=8)return 0;*n=*n*10+(unsigned)(*(*s)++-'0');}return c!=0;}
 static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)||!*s){logline("USE CALC 12+30");return;}op=*s++;if(!parse_u(&s,&b)||*s){logline("USE CALC 12+30");return;}
@@ -376,7 +417,7 @@ static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)|
 }
 static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
-    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM / F4 TASKS / F5 USERS");}
+    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM / F4 TASKS / F5 USERS / F6 APPS");}
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
     else if(eq(cmd,"mem"))memory_info();
     else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
@@ -394,6 +435,10 @@ static void execute(void){
     else if(eq(cmd,"bgstop"))bg_command(1);
     else if(eq(cmd,"bgfault"))bg_command(2);
     else if(eq(cmd,"bgstat"))bg_info();
+    else if(eq(cmd,"apphello"))app_command('h');
+    else if(eq(cmd,"appcalc"))app_command('c');
+    else if(eq(cmd,"apptest"))app_command('t');
+    else if(eq(cmd,"appinfo"))app_info();
     else if(eq(cmd,"preempt"))process_command('u');
     else if(eq(cmd,"procnew"))process_command('n');
     else if(eq(cmd,"procrun"))process_command('r');
@@ -423,13 +468,13 @@ static const char keys[128]={
 static void scan(u8 k){
     if(k==0xe0){e0=1;return;}if(e0){e0=0;return;}
     if(k==42||k==54){shift_down=1;return;}if(k==170||k==182){shift_down=0;return;}if(k&0x80)return;
-    if(k>=59&&k<=63){view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
-    char c=keys[k];if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u'||c=='b'||c=='x')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';if(c)keychar(c);
+    if(k>=59&&k<=64){view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
+    char c=keys[k];if(view==5&&(c=='h'||c=='c'||c=='t'||c=='s'||c=='f')){app_command(c);draw_apps();return;}if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u'||c=='b'||c=='x')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';if(c)keychar(c);
 }
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.8\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.9\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -466,7 +511,7 @@ void kernel_main(const BootInfo *info){
         for(;;)__asm__ volatile("cli; hlt");
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
-    logline("SPARROW OS 0.8 / NATIVE X86-64");
+    logline("SPARROW OS 0.9 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){
