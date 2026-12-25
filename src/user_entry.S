@@ -20,11 +20,15 @@ cpu_enter_user:
     mov $0x2b,%ax
     mov %ax,%ds
     mov %ax,%es
-    /* User IF=0, IOPL=0. Only our finite embedded tests are run at this stage. */
+    /* Mode 3 enables IRQ0 preemption; other finite tests retain IF=0. */
     pushq $0x2b
     pushq 16(%r11)
-    pushq $2
-    pushq $0x33
+    cmpq $3,56(%r11)
+    jne 8f
+    pushq $0x202
+    jmp 9f
+8:  pushq $2
+9:  pushq $0x33
     pushq 8(%r11)
     mov 24(%r11),%rdi
     mov 32(%r11),%rsi
@@ -127,6 +131,8 @@ user_program_start:
     je user_unexpected
     cmp $2,%r15
     je user_guard_fault
+    cmp $3,%r15
+    je user_spin
     mov $1,%eax
     mov $12,%edi
     mov $30,%esi
@@ -150,6 +156,40 @@ user_kernel_resume:
     mov $2,%eax
     xor %edi,%edi
     int $0x81
+/* No voluntary yield, system call, or exit inside this loop. Each process
+ * has distinct PID-derived register/stack sentinels and a private counter. */
+user_spin:
+    movabs $0x7203abcde9187654,%r13
+    xor %rbx,%r13
+    mov %r13,%r14
+    not %r14
+    mov %r13,%r9
+    mov %r14,%r10
+    sub $32,%rsp
+    mov %r13,0(%rsp)
+    mov %r14,8(%rsp)
+    xor %r8d,%r8d
+.global user_spin_loop,user_spin_end
+user_spin_loop:
+    cmp %r13,%r9
+    jne user_spin_bad
+    cmp %r14,%r10
+    jne user_spin_bad
+    cmp %r13,0(%rsp)
+    jne user_spin_bad
+    cmp %r14,8(%rsp)
+    jne user_spin_bad
+    mov %r13,%rax
+    not %rax
+    cmp %rax,%r14
+    jne user_spin_bad
+    inc %r8
+    mov %r8,(%r12)
+    pause
+    jmp user_spin_loop
+user_spin_end:
+user_spin_bad:
+    ud2
 user_unexpected:
     ud2
 user_guard_fault:

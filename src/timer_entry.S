@@ -4,6 +4,7 @@
 .extern scheduler_tick
 .extern worker_counts
 .extern worker_errors
+.extern user_return_kernel
 timer_irq_entry:
     cld
     pushq %rax
@@ -24,6 +25,8 @@ timer_irq_entry:
     mov %rsp,%rdi
     and $-16,%rsp
     call scheduler_tick
+    test %rax,%rax
+    jz user_return_kernel
     mov %rax,%rsp
     popq %r15
     popq %r14

@@ -70,6 +70,20 @@
 
 [Отчёт тестирования версии 0.6](v0.6/TEST_REPORT.txt)
 
+## v0.7
+- [desktop-intel.png](v0.7/desktop-intel.png)
+- [terminal-intel.png](v0.7/terminal-intel.png)
+- [system-intel.png](v0.7/system-intel.png)
+- [tasks-intel.png](v0.7/tasks-intel.png)
+- [tasks-paused-intel.png](v0.7/tasks-paused-intel.png)
+- [jobs-ready-intel.png](v0.7/jobs-ready-intel.png)
+- [lifecycle-intel.png](v0.7/lifecycle-intel.png)
+- [preempt-intel.png](v0.7/preempt-intel.png)
+- [preempt-amd.png](v0.7/preempt-amd.png)
+- [panic-intel.png](v0.7/panic-intel.png)
+
+[Отчёт тестирования версии 0.7](v0.7/TEST_REPORT.txt)
+
 ## Отдельная демонстрация интерфейса
 Макет 0.2.1 не является ОС.
 [Макет HTML](../../interface/Sparrow_OS_Mockup.html)

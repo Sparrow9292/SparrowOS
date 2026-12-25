@@ -3,11 +3,12 @@
 #include "paging.h"
 #include "exceptions.h"
 #include "memory.h"
+#include "scheduler.h"
 typedef struct {u64 root,ip,stack,pid,previous,probe,next,mode;} RunArgs;
-typedef struct {u64 r15,r14,r13,r12,r11,r10,r9,r8,rdi,rsi,rbp,rbx,rdx,rcx,rax,rip,cs,rflags,rsp,ss;} CallFrame;
+typedef UserFrame CallFrame;
 _Static_assert(sizeof(CallFrame)==160,"user interrupt frame");
 typedef struct {UserSpace space;u64 marker,status,pid;} Process;
-extern const u8 user_program_start[],user_program_end[],user_kernel_fault[],user_kernel_resume[];
+extern const u8 user_program_start[],user_program_end[],user_kernel_fault[],user_kernel_resume[],user_spin_loop[],user_spin_end[];
 extern u64 cpu_enter_user(const RunArgs *);
 u64 user_saved_rsp,user_saved_cr3;
 volatile u64 user_status;
@@ -18,6 +19,14 @@ static u64 runs,syscalls,denied,contained,unknown;
 static Process p[USER_PROCESS_COUNT];
 static u64 next_pid=3,created,reaped,cancelled,live,peak,last_pid,last_exit,cycles;
 static int lifecycle_ok,broken;
+#define PREEMPT_BUDGET 20u
+#define PREEMPT_SLICE 2u
+static volatile unsigned preempt_active;
+static unsigned preempt_slots[2],preempt_index,preempt_elapsed;
+static UserFrame preempt_frames[2];
+static u64 preempt_passes,preempt_ticks,preempt_switches,preempt_work[2],preempt_advances[2],preempt_samples[2],preempt_cpu[2];
+static int preempt_ok;
+
 static inline u64 irq_save(void){u64 f;__asm__ volatile("pushfq; pop %0; cli":"=r"(f)::"memory");return f;}
 static inline void irq_restore(u64 f){if(f&(1ULL<<9))__asm__ volatile("sti":::"memory");}
 int user_init(void){
@@ -157,11 +166,81 @@ cleanup:
 done:
     lifecycle_ok=ok;irq_restore(irq);return ok;
 }
+/* A bounded, real CPL3 round-robin session. IRQ0 interrupt gates leave IF=0
+ * while kernel code runs. The transition stack is shared only because no
+ * interrupt handler or syscall is suspended: the full frame is copied out
+ * before CR3 changes. No floating-point/SIMD state is supported yet. */
+UserFrame *user_timer_tick(UserFrame *f){
+    if(!preempt_active||!active||(f->cs&3)!=3){
+        kernel_exception(32,0,f->rip,0);
+    }
+    unsigned j=preempt_index;
+    u64 cr3;__asm__ volatile("mov %%cr3,%0":"=r"(cr3));
+    if((cr3&0x000ffffffffff000ULL)!=p[current].space.cr3||current!=preempt_slots[j]||
+       f->cs!=0x33||f->ss!=0x2b||!(f->rflags&0x200)||(f->rflags&0x3000)||
+       f->rsp<USER_STACK||f->rsp>USER_STACK_TOP||f->rip<USER_CODE||
+       f->rip>=USER_CODE+(u64)(user_program_end-user_program_start)){
+        user_status=254;return 0;
+    }
+    preempt_elapsed++;preempt_ticks++;preempt_cpu[j]++;
+    u64 lo=USER_CODE+(u64)(user_spin_loop-user_program_start),hi=USER_CODE+(u64)(user_spin_end-user_program_start);
+    if(!(preempt_elapsed%PREEMPT_SLICE)&&f->rip>=lo&&f->rip<hi&&f->r8>preempt_samples[j]){
+        preempt_samples[j]=f->r8;preempt_advances[j]++;
+    }
+    preempt_frames[j]=*f;
+    if(preempt_elapsed>=PREEMPT_BUDGET){
+        user_status=0;return 0; /* timer entry restores the saved CPL0 CR3/stack */
+    }
+    if(preempt_elapsed%PREEMPT_SLICE)return f;
+    j^=1;preempt_index=j;current=preempt_slots[j];
+    preempt_switches++;
+    u64 root=p[current].space.cr3;
+    __asm__ volatile("mov %0,%%cr3"::"r"(root):"memory");
+    *f=preempt_frames[j];
+    return f;
+}
+int user_preempt_test(void){
+    if(!ready||broken||active||live||!(scheduler_stats().ticks))return 0;
+    u64 irq=irq_save();PhysStats ph=phys_stats();VmStats vm=vm_stats();int ok=0;
+    unsigned a=spawn(),b=USER_PROCESS_COUNT;
+    if(a>=USER_PROCESS_COUNT)goto done;
+    b=spawn();if(b>=USER_PROCESS_COUNT)goto done;
+    if(p[a].space.cr3==p[b].space.cr3||p[a].space.data_phys==p[b].space.data_phys)goto done;
+    u64 old_calls=syscalls,old_fault=contained;
+    preempt_slots[0]=a;preempt_slots[1]=b;preempt_index=0;preempt_elapsed=0;
+    preempt_ticks=0;preempt_switches=0;
+    for(unsigned j=0;j<2;j++){
+        preempt_frames[j]=(UserFrame){0};
+        preempt_cpu[j]=preempt_work[j]=preempt_advances[j]=preempt_samples[j]=0;
+        UserFrame *f=&preempt_frames[j];f->rip=USER_CODE;f->cs=0x33;f->ss=0x2b;f->rflags=0x202;f->rsp=USER_STACK_TOP;
+        f->rdi=p[preempt_slots[j]].pid;f->r8=3; /* select non-yielding loop */
+    }
+    RunArgs args={p[a].space.cr3,USER_CODE,USER_STACK_TOP,p[a].pid,0,0,0,3};
+    current=a;user_status=255;active=1;preempt_active=1;runs+=2;
+    u64 status=cpu_enter_user(&args);
+    preempt_active=0;active=0;
+    p[a].status=p[b].status=status==0?124:status; /* stopped by bounded timer, not voluntary EXIT */
+    ok=status==0&&vm_registers_verify()&&preempt_ticks==PREEMPT_BUDGET&&
+       preempt_switches==9&&preempt_cpu[0]==10&&preempt_cpu[1]==10&&
+       preempt_advances[0]>=3&&preempt_advances[1]>=3&&syscalls==old_calls+2&&contained==old_fault;
+    ok=vm_user_read_marker(&p[a].space,&preempt_work[0])&&ok;
+    ok=vm_user_read_marker(&p[b].space,&preempt_work[1])&&ok;
+    ok=ok&&preempt_work[0]>0&&preempt_work[1]>0&&
+       preempt_work[0]>=preempt_samples[0]-1&&preempt_work[1]>=preempt_samples[1]-1;
+done:
+    if(a<USER_PROCESS_COUNT&&!reap(a,0))ok=0;
+    if(b<USER_PROCESS_COUNT&&!reap(b,0))ok=0;
+    ok=ok&&same_usage(ph,vm);
+    preempt_ok=ok;if(ok)preempt_passes++;
+    irq_restore(irq);return ok;
+}
 UserStats user_stats(void){
     UserStats s={0};
     s.runs=runs;s.syscalls=syscalls;s.denied_reads=denied;s.contained_faults=contained;s.unknown_calls=unknown;s.ready=ready;
     for(unsigned i=0;i<2;i++){s.markers[i]=p[i].marker;s.roots[i]=p[i].space.cr3;s.last_status[i]=p[i].status;}
     s.created=created;s.reaped=reaped;s.cancelled=cancelled;s.live=live;s.peak=peak;s.last_pid=last_pid;s.last_exit=last_exit;s.cycles=cycles;s.lifecycle_ok=lifecycle_ok;
     for(unsigned i=2;i<USER_PROCESS_COUNT;i++)s.pid[i-2]=p[i].pid;
+    s.preempt_passes=preempt_passes;s.preempt_ticks=preempt_ticks;s.preempt_switches=preempt_switches;s.preempt_ok=preempt_ok;
+    for(unsigned j=0;j<2;j++){s.preempt_work[j]=preempt_work[j];s.preempt_advances[j]=preempt_advances[j];}
     return s;
 }

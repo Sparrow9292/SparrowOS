@@ -1,15 +1,13 @@
 /* Original single-core timer and round-robin scheduler. Legacy PIC + PIT only. */
 #include "scheduler.h"
+#include "user.h"
 #define SLICE 2u
 #define STACK_BYTES 32768
 #define PIT_DIVISOR 11932u
 typedef struct {u8 guard[4096];u8 stack[STACK_BYTES];} WorkerStack;
 static WorkerStack stacks[WORKER_COUNT] __attribute__((aligned(4096)));
 /* timer_entry.S push order, then hardware 64-bit interrupt frame. */
-typedef struct {
-    u64 r15,r14,r13,r12,r11,r10,r9,r8,rdi,rsi,rbp,rbx,rdx,rcx,rax;
-    u64 rip,cs,rflags,rsp,ss;
-} Context;
+typedef UserFrame Context;
 _Static_assert(sizeof(Context)==160,"timer context size");
 volatile u64 worker_counts[WORKER_COUNT],worker_errors[WORKER_COUNT];
 extern const char task_worker_entry[];
@@ -53,7 +51,12 @@ void scheduler_start(void){
 /* An interrupt gate has already disabled maskable IRQs. Save and return complete frames. */
 Context *scheduler_tick(Context *frame){
     if(!started){out(0x20,0x20);return frame;}
-    ticks++;task_ticks[current]++;contexts[current]=frame;
+    ticks++;task_ticks[current]++;
+    if((frame->cs&3)==3){
+        /* Dedicated bounded user session; kernel task frames remain intact. */
+        Context *next=user_timer_tick(frame);out(0x20,0x20);return next;
+    }
+    contexts[current]=frame;
     if(++slice>=SLICE){
         slice=0;
         unsigned next=current;

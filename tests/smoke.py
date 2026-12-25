@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.6.vdi' if disk_format=='vdi' else 'SparrowOS-0.6.img')
+disk=r/'build'/('SparrowOS-0.7.vdi' if disk_format=='vdi' else 'SparrowOS-0.7.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/desktop.ppm')}})
             wait_text(proc,serial,b'SPARROW: PHYS ALLOCATOR PASS',10)
             wait_text(proc,serial,b'SPARROW: IDT BREAKPOINT PASS',10)
-            for marker in (b'SPARROW: OWN GDT TSS PASS',b'SPARROW: IST STACK PASS',b'SPARROW: OWN CR3 ACTIVE',b'SPARROW: VM PROTECTION PASS',b'SPARROW: HARDWARE W-X PASS',b'SPARROW: SCHEDULER PASS',b'SPARROW: USER ISOLATION PASS',b'SPARROW: PROCESS LIFECYCLE PASS'):
+            for marker in (b'SPARROW: OWN GDT TSS PASS',b'SPARROW: IST STACK PASS',b'SPARROW: OWN CR3 ACTIVE',b'SPARROW: VM PROTECTION PASS',b'SPARROW: HARDWARE W-X PASS',b'SPARROW: SCHEDULER PASS',b'SPARROW: USER ISOLATION PASS',b'SPARROW: PROCESS LIFECYCLE PASS',b'SPARROW: USER PREEMPTION PASS'):
                 wait_text(proc,serial,marker,10)
             registers=qmp(proc,{'execute':'human-monitor-command','arguments':{'command-line':'info registers'}})
             root=re.search(rb'OWN CR3 ROOT ([0-9A-F]+)',serial.read_bytes())
@@ -111,29 +111,43 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             print('PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test',flush=True)
             type_text(proc,'usertest\n');wait_text(proc,serial,b'USER ISOLATION TEST: PASS',25)
             type_text(proc,'users\n')
-            for marker in (b'USER RUNS: 139',b'SYSTEM CALLS: 289',b'KERNEL READS DENIED: 50',b'USER FAULTS CONTAINED: 89'):
+            for marker in (b'USER RUNS: 141',b'SYSTEM CALLS: 291',b'KERNEL READS DENIED: 50',b'USER FAULTS CONTAINED: 89'):
                 wait_text(proc,serial,marker,20)
             data=serial.read_bytes()
             a=re.search(rb'PID 1 MARKER: ([0-9]+)',data);b=re.search(rb'PID 2 MARKER: ([0-9]+)',data)
             assert a and b and int(a.group(1))==514 and int(b.group(1))==2052
             key(proc,'f5');wait_text(proc,serial,b'VIEW 4',15)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/users.ppm')}})
-            key(proc,'n');wait_text(proc,serial,b'CREATED PID: 138',15)
-            key(proc,'n');wait_text(proc,serial,b'CREATED PID: 139',15)
+            key(proc,'n');wait_text(proc,serial,b'CREATED PID: 140',15)
+            key(proc,'n');wait_text(proc,serial,b'CREATED PID: 141',15)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/jobs-ready.ppm')}})
-            key(proc,'r');wait_text(proc,serial,b'RAN AND REAPED PID: 138',15)
-            key(proc,'s');wait_text(proc,serial,b'CANCELLED PID: 139',15)
+            key(proc,'r');wait_text(proc,serial,b'RAN AND REAPED PID: 140',15)
+            key(proc,'s');wait_text(proc,serial,b'CANCELLED PID: 141',15)
             key(proc,'t');wait_text(proc,serial,b'PROCESS LIFECYCLE TEST: PASS',25)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/lifecycle.ppm')}})
+            key(proc,'u');wait_text(proc,serial,b'USER PREEMPTION TEST: PASS',25)
+            for marker in (b'USER TIMER TICKS: 20',b'USER CR3 SWITCHES: 9',b'PREEMPTION PASSES: 2'):
+                wait_text(proc,serial,marker,20)
+            data=serial.read_bytes()
+            for name in (b'USER A COUNTER',b'USER B COUNTER',b'USER A ADVANCING SLICES',b'USER B ADVANCING SLICES'):
+                m=re.search(name+rb': ([0-9]+)',data);assert m and int(m.group(1))>=3,name
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/preempt.ppm')}})
+            print('PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces',flush=True)
             key(proc,'f2');type_text(proc,'procs\n')
-            for marker in (b'PROCESSES CREATED: 272',b'PROCESSES REAPED: 272',b'READY JOBS: 0',b'CANCELLED JOBS: 13',b'LIFECYCLE PASSES: 2'):
+            for marker in (b'PROCESSES CREATED: 276',b'PROCESSES REAPED: 276',b'READY JOBS: 0',b'CANCELLED JOBS: 13',b'LIFECYCLE PASSES: 2'):
                 wait_text(proc,serial,marker,20)
             type_text(proc,'mem\n')
             deadline=time.monotonic()+15
             while serial.read_bytes().count(b'LIVE ALLOCATIONS: 6')<3:
                 if time.monotonic()>deadline:raise RuntimeError('Lifecycle memory check missing')
                 time.sleep(.1)
-            print('PASS: 272 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts',flush=True)
+            type_text(proc,'schedtest\n')
+            deadline=time.monotonic()+25
+            while serial.read_bytes().count(b'SCHEDULER SELF TEST: PASS')<2:
+                if time.monotonic()>deadline:raise RuntimeError('Kernel scheduler did not recover after user timer session')
+                time.sleep(.1)
+            print('PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session',flush=True)
+            print('PASS: 276 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts',flush=True)
             print('PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
