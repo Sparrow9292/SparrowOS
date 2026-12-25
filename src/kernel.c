@@ -12,6 +12,7 @@
 #include "fat.h"
 #include "app.h"
 #include "usb.h"
+#include "ramformat.h"
 
 static BootInfo hw;
 static unsigned view=0, shift_down=0, e0=0;
@@ -369,7 +370,7 @@ static void draw_apps(void){
 static void disk_report(void){
     char line[72],n[24];copy(line,"BLOCK DEVICES: ",72);number(n,disk_count());append(line,n,72);logline(line);
     for(unsigned i=0;i<disk_count();i++){
-        DiskInfo d=disk_info(i);copy(line,"DISK ",72);number(n,i+1);append(line,n,72);append(line,d.transport==DISK_USB?" USB MASS STORAGE / ":d.transport==DISK_NVME?" NVME SSD / ":d.rotation==1?" SATA SSD / ":d.rotation>=1025&&d.rotation<65535?" SATA HDD / ":" SATA / ",72);append(line,volumes[i].mounted?"GPT FAT32":"UNMOUNTED",72);logline(line);
+        DiskInfo d=disk_info(i);if(d.transport==DISK_RAM){logline("RAM TEST DISK / F8 FORMAT LAB / VOLATILE");continue;}copy(line,"DISK ",72);number(n,i+1);append(line,n,72);append(line,d.transport==DISK_USB?" USB MASS STORAGE / ":d.transport==DISK_NVME?" NVME SSD / ":d.rotation==1?" SATA SSD / ":d.rotation>=1025&&d.rotation<65535?" SATA HDD / ":" SATA / ",72);append(line,volumes[i].mounted?"GPT FAT32":"UNMOUNTED",72);logline(line);
         copy(line,"SECTORS: ",72);number(n,d.sectors);append(line,n,72);append(line,"   READS: ",72);number(n,d.reads);append(line,n,72);logline(line);
     }
 }
@@ -393,7 +394,7 @@ static int disk_readtest(void){
 }
 static void disk_command(char c){
     if(c=='1'||c=='2'||c=='3'||c=='4'){
-        unsigned i=(unsigned)(c-'1');if(i<disk_count()){selected_disk=i;fragment_preview[0]=0;}return;
+        unsigned i=(unsigned)(c-'1');if(i<disk_count()&&disk_info(i).transport!=DISK_RAM){selected_disk=i;fragment_preview[0]=0;}return;
     }
     if(c=='f'){
         u32 clusters=0,extents=0;char n[24];unsigned i=selected_disk;const char *name="README  TXT";
@@ -422,9 +423,9 @@ static void draw_disks(void){
     for(unsigned i=0;i<4;i++){
         int x=m+16+(int)i*(cw+8);DiskInfo d=disk_info(i);
         box(x,y+78,cw,94,i==selected_disk?0x254557:0x102337);
-        copy(line,"DEVICE ",72);number(n,i+1);append(line,n,72);append(line,i<disk_count()?(d.transport==DISK_USB?" / USB":d.transport==DISK_NVME?" / NVME":d.rotation==1?" / SSD":d.rotation>=1025&&d.rotation<65535?" / HDD":" / SATA"):" / NOT DETECTED",72);
+        copy(line,"DEVICE ",72);number(n,i+1);append(line,n,72);append(line,i<disk_count()&&d.transport!=DISK_RAM?(d.transport==DISK_USB?" / USB":d.transport==DISK_NVME?" / NVME":d.rotation==1?" / SSD":d.rotation>=1025&&d.rotation<65535?" / HDD":" / SATA"):" / NOT DETECTED",72);
         text(x+12,y+91,line,2,ink);
-        if(i<disk_count()){
+        if(i<disk_count()&&d.transport!=DISK_RAM){
             copy(line,"MODEL: ",72);append(line,d.model,72);text(x+12,y+119,line,1,muted);
             copy(line,"CAPACITY: ",72);number(n,d.sectors/2048);append(line,n,72);append(line," MIB / ",72);append(line,volumes[i].mounted?"GPT FAT32":"UNMOUNTED",72);text(x+12,y+143,line,1,teal);
         }
@@ -445,8 +446,48 @@ static void draw_disks(void){
     text(m+16,ry+286,disk_app_ok?"[ PASS ] SEPARATE SPX LOADED FROM BLOCK DEVICE":"A: RUN TEST SPX ON SELECTED DATA MEDIA",1,disk_app_ok?teal:muted);
     if(disk_app_ok){AppStats a=user_app_stats();text(m+16,ry+309,a.output,1,ink);}
     text(m+16,ry+333,fragment_preview[0]?fragment_preview:"F: READ-ONLY FRAGMENT ANALYSIS / NO DEFRAG YET",1,teal);
-    text(m+16,ry+355,"TEST VM ONLY. FORMAT / DEFRAG / TRIM / XHCI: PLANNED.",1,muted);
+    text(m+16,ry+355,"F8: RAM FORMAT LAB. HARDWARE READ ONLY. DEFRAG PLANNED.",1,muted);
 }
+
+static void draw_format(void){
+    int w=hw.width,h=hw.height,m=w<800?16:32,y=w<800?78:94;
+    RamStatus r=ram_status();char n[24],line[72];
+    box(m,y-4,w-2*m,h-y-54,panel);
+    dot_text(m+16,y+14,"FORMAT LAB",5,teal);
+    if(w>=1000)dot_text(m+360,y+14,"ФОРМАТ",5,ink);
+    text(m+16,y+54,"ONLY VOLATILE MEMORY / NEVER SATA, NVME OR USB",1,teal);
+    box(m+16,y+80,w-2*m-32,108,0x102337);
+    text(m+30,y+94,"SPARROW RAM TEST",2,ink);
+    text(m+30,y+126,"66 MIB LOGICAL / GPT + FAT32 / 64 MIB PARTITION",1,muted);
+    text(m+30,y+150,"EMPTY AFTER REBOOT. NO PHYSICAL DISK WRITES.",1,teal);
+    int yy=y+209;
+    text(m+16,yy,"F2 TERMINAL: FORMATRAM TO PREVIEW",1,ink);
+    text(m+16,yy+24,"CONFIRMRAM TO APPLY / CANCELRAM TO CANCEL",1,ink);
+    text(m+16,yy+48,"RAMFILE TO CREATE SAMPLE / RAMCHECK TO VERIFY",1,ink);
+    box(m+16,yy+79,w-2*m-32,112,r.state==RAM_PLANNED?0x493722:0x102337);
+    if(r.state==RAM_PLANNED){
+        text(m+28,yy+93,"CONFIRMATION REQUIRED",2,0xffd18a);
+        text(m+28,yy+126,"RAM TEST DATA WILL BE LOST. REAL DISKS ARE EXCLUDED.",1,ink);
+        text(m+28,yy+150,"TYPE CONFIRMRAM IN TERMINAL OR CANCELRAM",1,0xffd18a);
+    }else if(r.state==RAM_FAILED){
+        text(m+28,yy+93,"FORMAT FAILED / RAM ONLY",2,0xffaaaa);
+    }else{
+        text(m+28,yy+93,r.state==RAM_CANCELLED?"PLAN CANCELLED":r.generation?"FAT32 FORMAT VERIFIED":"NO FORMAT REQUEST YET",2,r.generation?teal:ink);
+        copy(line,"COMPLETED FORMATS: ",72);number(n,r.generation);append(line,n,72);
+        append(line,r.mounted?" / FAT32 MOUNTED":" / NOT MOUNTED",72);text(m+28,yy+126,line,1,muted);
+        text(m+28,yy+150,r.sample?"SAMPLE.TXT PRESENT / READ BACK VERIFIED":r.mounted?"EMPTY ROOT DIRECTORY / VERIFIED":"NO FILES WRITTEN",1,teal);
+    }
+    text(m+16,yy+215,"PHYSICAL FORMAT / DEFRAGMENTATION / TRIM NOT AVAILABLE",1,muted);
+}
+static void format_command(const char *c){
+    if(eq(c,"formatram"))logline(ram_plan()?"RAM FORMAT PLAN: GPT FAT32 / VOLATILE ONLY":"RAM FORMAT PLAN: FAIL");
+    else if(eq(c,"confirmram"))logline(ram_confirm()?"RAM FORMAT: PASS / EMPTY FAT32 MOUNTED":"RAM FORMAT: DENIED OR FAILED");
+    else if(eq(c,"cancelram"))logline(ram_cancel()?"RAM FORMAT: CANCELLED":"RAM FORMAT: NO PLAN");
+    else if(eq(c,"ramfile"))logline(ram_seed()?"RAM SAMPLE: WRITE AND READ PASS":"RAM SAMPLE: DENIED OR FAILED");
+    else logline(ram_verify_sample()?"RAM SAMPLE: READ PASS":"RAM SAMPLE: ABSENT OR FAILED");
+    view=7;
+}
+
 static void draw(void){
     if(!hw.frame)return;
     int w=hw.width,h=hw.height,small=w<800;
@@ -457,11 +498,11 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.12  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.13  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
-    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE"};
-    for(unsigned i=0;i<7;i++){int tw=small?((w-2*m)/7):146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
-    if(w>=1260)text(w-132,h-25,"LOCAL CORE",1,teal);
+    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT"};
+    for(unsigned i=0;i<8;i++){int tw=(w-2*m)/8;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
+
     if(view==0){
         dot_text(m+2,y+2,"INDEPENDENT CORE",small?3:4,ink);
         text(m,y+33,"ORIGINAL KERNEL / NO HOST OS",1,teal);
@@ -513,7 +554,7 @@ static void draw(void){
         copy(a,"STACK GUARD FAULTS: ",72);number(n,v.guard_faults);append(a,n,72);text(m+16,y+356,a,1,teal);
         text(m+16,y+382,"OWN GDT / IDT / TSS / CR3. ALL MAPPINGS SUPERVISOR.",1,teal);
         text(m+16,y+408,"PIT IRQ0 ACTIVE. OTHER LEGACY IRQS MASKED.",1,muted);
-    }else if(view==3)draw_tasks();else if(view==4)draw_users();else if(view==5)draw_apps();else draw_disks();
+    }else if(view==3)draw_tasks();else if(view==4)draw_users();else if(view==5)draw_apps();else if(view==6)draw_disks();else draw_format();
 }
 static int parse_u(const char **s,u64 *n){*n=0;unsigned c=0;while(**s>='0'&&**s<='9'){if(c++>=8)return 0;*n=*n*10+(unsigned)(*(*s)++-'0');}return c!=0;}
 static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)||!*s){logline("USE CALC 12+30");return;}op=*s++;if(!parse_u(&s,&b)||*s){logline("USE CALC 12+30");return;}
@@ -524,7 +565,9 @@ static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)|
 }
 static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
-    if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("F1 DESKTOP / F2 TERMINAL / F3 SYSTEM / F4 TASKS / F5 USERS / F6 APPS");}
+    if(eq(cmd,"formatram")||eq(cmd,"confirmram")||eq(cmd,"cancelram")||eq(cmd,"ramfile")||eq(cmd,"ramcheck"))format_command(cmd);
+    else if(ram_status().state==RAM_PLANNED){ram_cancel();logline("RAM FORMAT: CANCELLED / REENTER COMMAND");}
+    else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");}
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
     else if(eq(cmd,"mem"))memory_info();
     else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
@@ -581,13 +624,13 @@ static const char keys[128]={
 static void scan(u8 k){
     if(k==0xe0){e0=1;return;}if(e0){e0=0;return;}
     if(k==42||k==54){shift_down=1;return;}if(k==170||k==182){shift_down=0;return;}if(k&0x80)return;
-    if(k>=59&&k<=65){view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
+    if(k>=59&&k<=66){if(k!=60&&k!=66&&ram_status().state==RAM_PLANNED){ram_cancel();logline("RAM FORMAT: CANCELLED");}view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
     char c=keys[k];if(view==6&&(c=='r'||c=='a'||c=='f'||(c>='1'&&c<='4'))){disk_command(c);draw_disks();return;}if(view==5&&(c=='h'||c=='c'||c=='t'||c=='s'||c=='f')){app_command(c);draw_apps();return;}if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u'||c=='b'||c=='x')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';if(c)keychar(c);
 }
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.12\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.13\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -630,7 +673,7 @@ void kernel_main(const BootInfo *info){
         for(;;)__asm__ volatile("cli; hlt");
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
-    logline("SPARROW OS 0.12 / NATIVE X86-64");
+    logline("SPARROW OS 0.13 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){

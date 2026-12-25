@@ -1,7 +1,13 @@
-Sparrow OS 0.12 — developer preview test report
-External QEMU/OVMF, TCG, one CPU, no physical disks.
+Sparrow OS 0.13 — Developer Preview
+2026-12-25
+Host build: GCC/GNU ld freestanding PE x64; no included runtime from another OS.
+Two clean builds produced identical SHA-256 for EFI, RAW boot/data images, SPX packages; VDI virtual content equals boot RAW.
+Host UBSan checks PASS: memory allocator, SPX parser, FAT reader, disk registry, USB protocol, RAM formatter.
+RAM host check verifies explicit confirmation and cancellation, GPT entry table CRC and backup, mirrored FAT sectors, sample write/read and erasure; no external I/O.
+QEMU/OVMF x86-64: qemu64 256 MiB raw, Nehalem 512 MiB VDI. Both complete smoke suites passed; 289 dynamic jobs created/reaped, previous read-only SATA HDD/SSD, NVMe and USB external test content validated before and after the RAM-format cycle. Test confirms deny without plan, preview, confirm, sample write/read, cancellation preservation, deny after cancel, repeated format, sample absent, external read regression. The raw images and VDI hashes were unchanged. Screenshots are actual QEMU framebuffer captures.
+The RAM object is volatile; no physical disk writes and no real formatting/defrag/TRIM. Accounts are a requirements/design document, not working authentication.
 
-AMD qemu64 / 256 MiB / RAW:
+--- RAW / qemu64 ---
 PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
 PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
 PASS: live kernel accepts keyboard input and computes 12+30=42
@@ -15,9 +21,10 @@ PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and
 PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces
 PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped
 PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed
+PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression
 PASS: deliberate invalid opcode caught; diagnostic panic screen, no reboot
 
-Intel Nehalem / 512 MiB / VDI:
+--- VDI / Nehalem ---
 PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
 PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
 PASS: live kernel accepts keyboard input and computes 12+30=42
@@ -31,14 +38,5 @@ PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and
 PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces
 PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped
 PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed
+PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression
 PASS: deliberate general protection fault with hardware error code caught; diagnostic panic screen, no reboot
-
-USB-only UEFI boot (AMD / RAW):
-PASS: UEFI boot from USB only, native GPT/FAT32 after ExitBootServices, root directory and CPL3 SPX application
-
-Host allocator, SPX parser, FAT fixture, block registry and USB descriptor/BOT UBSan: PASS. GPT/FAT/EFI validation PASS. RAW/VDI virtual contents identical. Two independent builds SHA-256 identical for EFI, four RAW images and seven SPX packages; no image content changes after any VM test.
-Each full VM: 289 dynamic jobs created/reaped, four native block devices (SATA HDD, SATA SSD, NVMe namespace1, EHCI USB 2.0 BOT), GPT/FAT32 reads, fragmented file chains, three disk-only SPX apps executed in CPL3. F7 fragment analysis 2 clusters / 2 extents, verified in both serial logs. One extra USB-only UEFI boot and native root directory read. No disk-write, format, defrag or TRIM commands. Physical hardware and xHCI/SD/ATAPI not tested/implemented.
-SparrowOS-0.12.img SHA-256: d3ec6d535310b7cca986bedb1fabc5fdaa1a34eaf53712c76adc495932c30149
-SparrowMedia-0.12.img SHA-256: a2b8ca64659add89dec319d47b43b6cfefe9855586f7c20d8e02d1858750a45c
-SparrowNvme-0.12.img SHA-256: 881c53b1e3e25f61849d3a8633f3a0662f8c3accbc7c6a46d0b7f42391274f3c
-SparrowUsb-0.12.img SHA-256: 8dc7e88cb6442d7392479dd7234665d2997e2d03979c3ba6257b67c8fd6726c7

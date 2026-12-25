@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.12.vdi' if disk_format=='vdi' else 'SparrowOS-0.12.img')
+disk=r/'build'/('SparrowOS-0.13.vdi' if disk_format=='vdi' else 'SparrowOS-0.13.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -57,12 +57,12 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
         args+=['-device','usb-ehci,id=ehci','-device','usb-storage,drive=bootdisk,bus=ehci.0,port=1,bootindex=1,removable=on']
     else:
         args+=['-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
-               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.12.img"}',
+               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.13.img"}',
                '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
-               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.12.img"}',
+               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.13.img"}',
                '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST',
                '-device','usb-ehci,id=ehci',
-               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.12.img"}',
+               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.13.img"}',
                '-device','usb-storage,drive=usbdrive,bus=ehci.0,port=1,removable=on']
     args+=['-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
@@ -261,6 +261,36 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             for mark in (b'PROCESSES CREATED: 289',b'PROCESSES REAPED: 289'):
                 wait_text(proc,serial,mark,20)
             print('PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed',flush=True)
+            key(proc,'f2')
+            def ram_command(command,marker,screenshot=None):
+                key(proc,'f2')
+                before=len(serial.read_bytes())
+                type_text(proc,command+'\n')
+                deadline=time.monotonic()+15
+                while time.monotonic()<deadline:
+                    if marker in serial.read_bytes()[before:]:break
+                    time.sleep(.15)
+                else:raise RuntimeError(f'No fresh RAM marker {marker!r}')
+                time.sleep(.4)
+                if screenshot:qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build'/f'{screenshot}.ppm')}})
+            ram_command('confirmram',b'RAM FORMAT: DENIED OR FAILED')
+            ram_command('formatram',b'RAM FORMAT PLAN: GPT FAT32 / VOLATILE ONLY','format-plan')
+            ram_command('confirmram',b'RAM FORMAT: PASS / EMPTY FAT32 MOUNTED','format-empty')
+            ram_command('ramfile',b'RAM SAMPLE: WRITE AND READ PASS','format-sample')
+            ram_command('formatram',b'RAM FORMAT PLAN: GPT FAT32 / VOLATILE ONLY')
+            ram_command('cancelram',b'RAM FORMAT: CANCELLED','format-cancelled')
+            ram_command('ramcheck',b'RAM SAMPLE: READ PASS')
+            ram_command('confirmram',b'RAM FORMAT: DENIED OR FAILED')
+            ram_command('formatram',b'RAM FORMAT PLAN: GPT FAT32 / VOLATILE ONLY')
+            ram_command('confirmram',b'RAM FORMAT: PASS / EMPTY FAT32 MOUNTED','format-repeated')
+            ram_command('ramcheck',b'RAM SAMPLE: ABSENT OR FAILED')
+            key(proc,'f7');before=len(serial.read_bytes());key(proc,'r')
+            deadline=time.monotonic()+20
+            while time.monotonic()<deadline:
+                if b'NATIVE DISK READ TEST: PASS' in serial.read_bytes()[before:]:break
+                time.sleep(.15)
+            else:raise RuntimeError('External read regression after RAM format')
+            print('PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

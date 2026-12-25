@@ -34,3 +34,6 @@ After ExitBootServices, the same native GPT/FAT32 reader works over SATA, NVMe a
 - F7 STORAGE: select 1–4, R read test, A execute the disk-only SPX, F read-only fragmentation analysis. F2: disks, disktest, diskrun, nvmerun, usbrun, fragcheck.
 
 Only virtual machines, no physical hardware or working-disk installation. For delivery on real hardware, DMA isolation, comprehensive PCI enumeration, controller handoff/PCI power, queue/error handling, namespaces, USB reset recovery, device removal, and security review need further implementation. Hardware interface standards are not imported source code. See SOURCES.md.
+
+## 0.13: изолированный RAM FORMAT LAB
+Нативный F8 форматирует только выделенный объект памяти. Общий реестр видит его как DISK_RAM после запроса плана; физические драйверы не имеют операций записи. 66 MiB логически, 64 MiB FAT32, резервные GPT/BPB/FSInfo, зеркальные FAT, пустой корень. Тестовый файл создаётся только отдельной командой и исчезает после повторного формата. Подтверждение обязательно; отмена сохраняет существующие данные. Не является установщиком или поддержкой форматирования физических устройств.
