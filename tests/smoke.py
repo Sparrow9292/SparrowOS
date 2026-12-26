@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.17.vdi' if disk_format=='vdi' else 'SparrowOS-0.17.img')
+disk=r/'build'/('SparrowOS-0.18.vdi' if disk_format=='vdi' else 'SparrowOS-0.18.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -58,12 +58,12 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
         args+=['-device','usb-ehci,id=ehci','-device','usb-storage,drive=bootdisk,bus=ehci.0,port=1,bootindex=1,removable=on']
     else:
         args+=['-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
-               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.17.img"}',
+               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.18.img"}',
                '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
-               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.17.img"}',
+               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.18.img"}',
                '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST',
                '-device','usb-ehci,id=ehci',
-               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.17.img"}',
+               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.18.img"}',
                '-device','usb-storage,drive=usbdrive,bus=ehci.0,port=1,removable=on']
     args+=['-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
@@ -370,6 +370,31 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             wait_text(proc,serial,b'PROCESSES REAPED: 290',10)
             ram_command('mem',b'LIVE ALLOCATIONS: 6')
             print('PASS: F11 task manager, protected and stale PID rejected, ready PID terminated and reaped; on-demand index allocated one page, active client blocked timeout and stop, release-idle reclaimed page, restart and explicit stop verified',flush=True)
+            # Actual native editor: case, punctuation, newline, arrow
+            # navigation and Ctrl+S; unsaved close refuses.
+            ram_command('editnew code.c',b'EDITOR NEW: PASS')
+            type_text(proc,'int ');key(proc,'shift','a');type_text(proc,'nswer ')
+            key(proc,'equal');type_text(proc,' 42');key(proc,'semicolon');key(proc,'ret')
+            key(proc,'slash');key(proc,'slash');type_text(proc,' test')
+            key(proc,'ctrl','s');wait_text(proc,serial,b'EDITOR SAVE: PASS',20)
+            time.sleep(.3);qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/editor-created.ppm')}})
+            ram_command('ramread code.c',b'int Answer = 42;.// test')
+            ram_command('edit code.c',b'EDITOR OPEN: PASS')
+            key(proc,'end');key(proc,'left');key(proc,'backspace');key(proc,'3')
+            before=len(serial.read_bytes());key(proc,'ctrl','s')
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                if b'EDITOR SAVE: PASS' in serial.read_bytes()[before:]:break
+                time.sleep(.15)
+            else:raise RuntimeError('Second editor save missing')
+            time.sleep(.3);qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/editor-edited.ppm')}})
+            ram_command('ramread code.c',b'int Answer = 43;.// test')
+            ram_command('edit code.c',b'EDITOR OPEN: PASS')
+            key(proc,'x');key(proc,'ctrl','q');wait_text(proc,serial,b'EDITOR CLOSE: DENIED / UNSAVED',15)
+            ram_command('editnew other.c',b'EDITOR OPEN: DENIED')
+            ram_command('editdiscard',b'EDITOR DISCARDED')
+            ram_command('ramread code.c',b'int Answer = 43;.// test')
+            print('PASS: F12 native editor saved actual multiline mixed-case source, navigation changed 42 to 43, reread exact bytes; dirty close and new file denied, explicit discard retained saved text',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

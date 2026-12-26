@@ -6,7 +6,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 lab=pathlib.Path(os.environ['SETTINGS_LAB_IMAGE']).resolve()
-normal=r/'build/SparrowOS-0.17.img'
+normal=r/'build/SparrowOS-0.18.img'
 def read_obj(p,timeout=10):
     data=b'';end=time.monotonic()+timeout
     while time.monotonic()<end:
@@ -22,8 +22,8 @@ def qmp(p,req):
         reply=read_obj(p)
         if 'error' in reply:raise RuntimeError(reply['error'])
         if 'return' in reply:return reply['return']
-def key(p,k):
-    qmp(p,{'execute':'send-key','arguments':{'keys':[{'type':'qcode','data':k}],'hold-time':30}})
+def key(p,*keys):
+    qmp(p,{'execute':'send-key','arguments':{'keys':[{'type':'qcode','data':k} for k in keys],'hold-time':30}})
     time.sleep(.15)
 def wait(p,serial,token):
     end=time.monotonic()+80
@@ -63,10 +63,17 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
                 time.sleep(.35)
                 qmp(p,{'execute':'screendump','arguments':{'filename':str(r/'build'/('settings-'+label+'.ppm'))}})
                 for command,marker in actions:
-                    key(p,'f2');start=len(serial.read_bytes())
-                    for c in command:
-                        key(p,'spc' if c==' ' else 'dot' if c=='.' else c)
-                    key(p,'ret');end=time.monotonic()+35
+                    if command.startswith('@editor:'):
+                        start=len(serial.read_bytes())
+                        for c in command[8:]:
+                            key(p,'spc' if c==' ' else 'ret' if c=='~' else c)
+                        key(p,'ctrl','s')
+                    else:
+                        key(p,'f2');start=len(serial.read_bytes())
+                        for c in command:
+                            key(p,'spc' if c==' ' else 'dot' if c=='.' else c)
+                        key(p,'ret')
+                    end=time.monotonic()+35
                     while time.monotonic()<end:
                         if marker in serial.read_bytes()[start:]:break
                         time.sleep(.15)
@@ -78,6 +85,19 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
                 (r/'build'/('serial-settings-'+label+'.log')).write_bytes(serial.read_bytes())
             finally:
                 if p.poll() is None:p.terminate();p.wait(10)
+    if os.environ.get('EDITOR_VM_ONLY')=='1':
+        run('editor-save',lab,b'SETTINGS LAB: EMPTY',actions=[
+            ('formatram',b'RAM FORMAT PLAN:'),('confirmram',b'RAM FORMAT: PASS'),
+            ('editnew draft.txt',b'EDITOR NEW: PASS'),('@editor:first draft~second line',b'EDITOR SAVE: PASS'),
+            ('ramsave',b'VM ARCHIVE SAVE: PASS')])
+        saved=fixture.read_bytes()
+        assert saved[:16*512]==original[:16*512] and saved[81*512:]==original[81*512:]
+        run('editor-restore',lab,b'SETTINGS LAB: EMPTY',actions=[
+            ('ramrestore',b'VM ARCHIVE RESTORE: PASS'),('ramread draft.txt',b'first draft.second line'),
+            ('edit draft.txt',b'EDITOR OPEN: PASS')])
+        assert fixture.read_bytes()==saved and all(digest(p)==h for p,h in before.items())
+        print('PASS: native editor input, multiline Ctrl+S, RAM snapshot, new VM restores exact text and opens editor; boot unchanged')
+        raise SystemExit(0)
     run('default-readonly',normal,b'SETTINGS LAB: DISABLED OR ABSENT',theme='3',actions=[('ramrestore',b'VM ARCHIVE: DENIED OR FAILED')])
     assert fixture.read_bytes()==original
     run('save-ocean',lab,b'SETTINGS LAB: EMPTY',theme='3',persist=True,actions=[

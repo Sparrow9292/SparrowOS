@@ -1,6 +1,7 @@
 /* Sparrow OS kernel, original implementation (no linked runtime). */
 #include "boot.h"
 #include "font.h"
+#include "editor_font.h"
 #include "dot_font.h"
 #include "memory.h"
 #include "exceptions.h"
@@ -16,9 +17,12 @@
 #include "settings.h"
 #include "archive.h"
 #include "service.h"
+#include "editor.h"
 
 static BootInfo hw;
-static unsigned view=0, shift_down=0, e0=0, theme=0;
+static unsigned view=0, shift_down=0, e0=0, theme=0, ctrl_down=0;
+static unsigned editor_top,editor_left;
+static char editor_notice[72];
 static char file_result[72],file_preview[72];
 static u8 file_buffer[RAM_FILE_BYTES];
 static int memory_ok,break_ok,gdt_ok,vm_ok,ist_ok,sched_ok,user_ok;
@@ -638,6 +642,75 @@ static void draw_manager(void){
     text(m+16,yy+344,"TICKS ARE NOT CPU UTILIZATION. NO ARBITRARY PROCESS TERMINATION.",1,muted);
 }
 
+
+static const u8* code_glyph(char c){
+    for(unsigned i=0;i<sizeof(editor_extra)/sizeof(editor_extra[0]);i++)if(editor_extra[i].letter==c)return editor_extra[i].rows;
+    return glyph(c);
+}
+static void code_cell(int x,int y,char c,u32 rgb){
+    const u8*r=code_glyph(c);
+    for(unsigned j=0;j<7;j++)for(unsigned i=0;i<5;i++)if(r[j]&(16>>i))box(x+2*i,y+2*j,2,2,rgb);
+}
+static int ident(u8 c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_';}
+static int keyword(const u8*d,unsigned n){
+    static const char *words[]={"int","void","char","return","if","else","for","while","const","struct","unsigned","long","short","def","class","import","print","let","var","function","true","false"};
+    for(unsigned i=0;i<sizeof(words)/sizeof(words[0]);i++){
+        const char*w=words[i];unsigned j=0;while(j<n&&w[j]&&(u8)w[j]==d[j])j++;
+        if(j==n&&!w[j])return 1;
+    }
+    return 0;
+}
+static void draw_editor(void){
+    int w=hw.width,h=hw.height,m=w<800?16:32,y=w<800?78:94;
+    EditorStatus q=editor_status();char line[72],n[24];
+    box(m,y-4,w-2*m,h-y-54,panel);
+    dot_text(m+16,y+14,"SPARROW EDITOR",5,teal);
+    text(m+16,y+52,"NATIVE TEXT AND SOURCE CODE / ASCII LF / RAM FAT32",1,muted);
+    if(!q.open){
+        text(m+16,y+98,"F2: FORMATRAM / CONFIRMRAM, THEN EDITNEW NAME.C",1,ink);
+        text(m+16,y+122,"F2: EDIT NAME.C OPENS EXISTING TEXT FILE",1,ink);
+        text(m+16,y+146,"F12 RETURNS TO EDITOR / CTRL+S SAVES / CTRL+Q CLOSES",1,teal);return;
+    }
+    copy(line,q.name,72);append(line,q.dirty?"  * UNSAVED":"  SAVED IN RAM",72);
+    text(m+16,y+77,line,2,q.dirty?0xffd18a:teal);
+    int top=y+112,bottom=h-126,left=m+78,cols=(w-left-m-18)/12,rows=(bottom-top)/20;
+    if(cols<10||rows<3)return;
+    if(q.line<editor_top)editor_top=q.line;
+    if(q.line>=editor_top+(unsigned)rows)editor_top=q.line-(unsigned)rows+1;
+    if(q.column<editor_left)editor_left=q.column;
+    if(q.column>=editor_left+(unsigned)cols)editor_left=q.column-(unsigned)cols+1;
+    box(m+16,top-5,w-2*m-32,bottom-top+10,0x102337);
+    unsigned offset=0,row=0;
+    while(offset<q.length&&row<editor_top){if(q.data[offset++]=='\n')row++;}
+    for(unsigned screen=0;screen<(unsigned)rows&&row<=q.line+q.length&&offset<=q.length;screen++,row++){
+        unsigned a=offset,b=a;while(b<q.length&&q.data[b]!='\n')b++;
+        int yy=top+(int)screen*20;
+        if(row==q.line)box(m+18,yy-2,w-2*m-36,19,0x254557);
+        number(n,row+1);text(m+26,yy+3,n,1,muted);
+        if(row==q.line&&q.column>=editor_left&&q.column<editor_left+(unsigned)cols)box(left+(int)(q.column-editor_left)*12,yy-1,2,17,teal);
+        unsigned i=a;
+        while(i<b){
+            unsigned j=i+1;u32 rgb=ink;
+            if((q.data[i]=='/'&&i+1<b&&q.data[i+1]=='/')||q.data[i]=='#'){j=b;rgb=muted;}
+            else if(q.data[i]=='"'||q.data[i]=='\''){u8 quote=q.data[i];while(j<b){if(q.data[j]=='\\'&&j+1<b){j+=2;continue;}if(q.data[j++]==quote)break;}rgb=0xffd18a;}
+            else if(ident(q.data[i])){while(j<b&&ident(q.data[j]))j++;if(keyword(q.data+i,j-i))rgb=teal;else if(q.data[i]>='0'&&q.data[i]<='9')rgb=0x8ff8e1;}
+            for(unsigned k=i;k<j;k++){unsigned col=k-a;if(col>=editor_left&&col<editor_left+(unsigned)cols)code_cell(left+(int)(col-editor_left)*12,yy,(char)q.data[k],rgb);}
+            i=j;
+        }
+        if(b==q.length)break;
+        offset=b+1;
+    }
+    copy(line,"LINE ",72);number(n,q.line+1);append(line,n,72);append(line,"  COL ",72);number(n,q.column+1);append(line,n,72);
+    append(line,"  BYTES ",72);number(n,q.length);append(line,n,72);append(line," / 4096",72);text(m+16,h-112,line,1,ink);
+    text(m+16,h-92,editor_notice[0]?editor_notice:"CTRL+S SAVE | CTRL+Q CLOSE (CLEAN) | F2 TERMINAL",1,teal);
+    text(m+16,h-72,"RAM ONLY. VM LAB: RAMSAVE PERSISTS SNAPSHOT. NO COMPILER YET.",1,muted);
+}
+static void editor_message(const char*s){copy(editor_notice,s,72);logline(s);}
+static void editor_action(char c){
+    if(c=='s')editor_message(editor_save()?"EDITOR SAVE: PASS":"EDITOR SAVE: DENIED / CONFLICT OR FORMAT");
+    else if(c=='q'){if(editor_close(0)){editor_message("EDITOR CLOSED");view=8;}else editor_message("EDITOR CLOSE: DENIED / UNSAVED");}
+}
+
 static void draw(void){
     if(!hw.frame)return;
     int w=hw.width,h=hw.height,small=w<800;
@@ -656,10 +729,10 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.17  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.18  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
-    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK","F11 TASKS+"};
-    for(unsigned i=0;i<11;i++){int tw=(w-2*m)/11;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
+    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK","F11 TASKS+","F12 EDITOR"};
+    for(unsigned i=0;i<12;i++){int tw=(w-2*m)/12;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
 
     if(view==0){
         dot_text(m+2,y+2,"INDEPENDENT CORE",small?3:4,ink);
@@ -712,7 +785,7 @@ static void draw(void){
         copy(a,"STACK GUARD FAULTS: ",72);number(n,v.guard_faults);append(a,n,72);text(m+16,y+356,a,1,teal);
         text(m+16,y+382,"OWN GDT / IDT / TSS / CR3. ALL MAPPINGS SUPERVISOR.",1,teal);
         text(m+16,y+408,"PIT IRQ0 ACTIVE. OTHER LEGACY IRQS MASKED.",1,muted);
-    }else if(view==3)draw_tasks();else if(view==4)draw_users();else if(view==5)draw_apps();else if(view==6)draw_disks();else if(view==7)draw_format();else if(view==8)draw_files();else if(view==9)draw_appearance();else draw_manager();
+    }else if(view==3)draw_tasks();else if(view==4)draw_users();else if(view==5)draw_apps();else if(view==6)draw_disks();else if(view==7)draw_format();else if(view==8)draw_files();else if(view==9)draw_appearance();else if(view==10)draw_manager();else draw_editor();
 }
 static int parse_u(const char **s,u64 *n){*n=0;unsigned c=0;while(**s>='0'&&**s<='9'){if(c++>=8)return 0;*n=*n*10+(unsigned)(*(*s)++-'0');}return c!=0;}
 static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)||!*s){logline("USE CALC 12+30");return;}op=*s++;if(!parse_u(&s,&b)||*s){logline("USE CALC 12+30");return;}
@@ -740,6 +813,12 @@ static void execute(void){
     else if(eq(cmd,"theme sunset"))theme_select(3);
     else if(eq(cmd,"theme graphite"))theme_select(4);
     else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");logline("RAMNEW RAMEDIT RAMREAD RAMDEL RAMLIST RAMSAVE RAMRESTORE");}
+    else if(starts(cmd,"editnew ")||starts(cmd,"edit ")){int create=starts(cmd,"editnew ");int ok=editor_open(cmd+(create?8:5),create);
+        if(ok){editor_top=editor_left=0;editor_message(create?"EDITOR NEW: PASS":"EDITOR OPEN: PASS");view=11;}
+        else editor_message("EDITOR OPEN: DENIED / UNSAVED OR INVALID FILE");
+    }
+    else if(eq(cmd,"editsave"))editor_action('s');
+    else if(eq(cmd,"editdiscard")){editor_message(editor_close(1)?"EDITOR DISCARDED":"EDITOR NOT OPEN");}
     else if(eq(cmd,"idleinfo"))idle_info();
     else if(eq(cmd,"svcindex"))service_command('i');
     else if(eq(cmd,"svchold"))service_command('h');
@@ -791,26 +870,51 @@ static void execute(void){
     cmdlen=0;cmd[0]=0;
 }
 static void keychar(char c){
+    if(view==11){
+        if(c==19)editor_action('s');
+        else if(c==17)editor_action('q');
+        else if(c==8||c==127)editor_key(EDIT_BACKSPACE);
+        else if(c=='\t')editor_tab();
+        else if(c=='\r'||c=='\n')editor_insert('\n');
+        else if(c>=32&&c<=126)editor_insert((u8)c);
+        draw();return;
+    }
     if(c=='\r'||c=='\n'){if(view!=1)view=1;execute();draw();return;}
     if(c==8||c==127){if(cmdlen)cmd[--cmdlen]=0;draw();return;}
     if(c>=32&&c<=126){if(view!=1)view=1;if(cmdlen<56){if(c>='A'&&c<='Z'){unsigned spaces=0;for(unsigned i=0;i<cmdlen;i++)if(cmd[i]==' ')spaces++;if(spaces<2||(!starts(cmd,"ramnew ")&&!starts(cmd,"ramedit ")))c+=32;}cmd[cmdlen++]=c;cmd[cmdlen]=0;}draw();}
 }
 static const char keys[128]={
- [2]='1',[3]='2',[4]='3',[5]='4',[6]='5',[7]='6',[8]='7',[9]='8',[10]='9',[11]='0',[12]='-',[13]='=',[14]=8,
- [16]='q',[17]='w',[18]='e',[19]='r',[20]='t',[21]='y',[22]='u',[23]='i',[24]='o',[25]='p',[28]='\n',
- [30]='a',[31]='s',[32]='d',[33]='f',[34]='g',[35]='h',[36]='j',[37]='k',[38]='l',[44]='z',[45]='x',[46]='c',
+ [2]='1',[3]='2',[4]='3',[5]='4',[6]='5',[7]='6',[8]='7',[9]='8',[10]='9',[11]='0',[12]='-',[13]='=',[14]=8,[15]='\t',
+ [16]='q',[17]='w',[18]='e',[19]='r',[20]='t',[21]='y',[22]='u',[23]='i',[24]='o',[25]='p',[26]='[',[27]=']',[28]='\n',
+ [30]='a',[31]='s',[32]='d',[33]='f',[34]='g',[35]='h',[36]='j',[37]='k',[38]='l',[39]=';',[40]='\'', [41]='`',[43]='\\',[44]='z',[45]='x',[46]='c',
  [47]='v',[48]='b',[49]='n',[50]='m',[51]=',',[52]='.',[53]='/',[57]=' ',[55]='*',[74]='-',[78]='+'
 };
 static void scan(u8 k){
-    if(k==0xe0){e0=1;return;}if(e0){e0=0;return;}
+    if(k==0xe0){e0=1;return;}if(e0){e0=0;
+        if(k==29||k==157){ctrl_down=k==29;return;}
+        if(view==11&&!(k&0x80)){unsigned action=99;
+            if(k==75)action=EDIT_LEFT;else if(k==77)action=EDIT_RIGHT;else if(k==72)action=EDIT_UP;else if(k==80)action=EDIT_DOWN;else if(k==71)action=EDIT_HOME;else if(k==79)action=EDIT_END;else if(k==83)action=EDIT_DELETE;
+            if(action!=99){editor_key(action);draw();}
+        }return;}
+    if(k==29||k==157){ctrl_down=k==29;return;}
     if(k==42||k==54){shift_down=1;return;}if(k==170||k==182){shift_down=0;return;}if(k&0x80)return;
-    if((k>=59&&k<=68)||k==87){if(k!=60&&k!=66&&ram_status().state==RAM_PLANNED){ram_cancel();logline("RAM FORMAT: CANCELLED");}view=k==87?10:k-59;draw();serial("VIEW ");if(view==10)serial("10");else uart('0'+view);serial("\n");return;}
-    char c=keys[k];if(view==10&&(c=='i'||c=='h'||c=='r'||c=='s')){service_command(c);draw_manager();return;}if(view==9&&c>='1'&&c<='5'){theme_select((unsigned)(c-'1'));draw();return;}if(view==6&&(c=='r'||c=='a'||c=='f'||(c>='1'&&c<='4'))){disk_command(c);draw_disks();return;}if(view==5&&(c=='h'||c=='c'||c=='t'||c=='s'||c=='f')){app_command(c);draw_apps();return;}if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u'||c=='b'||c=='x')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';else if(shift_down&&c>='a'&&c<='z')c-=32;else if(shift_down&&c=='-')c='_';if(c)keychar(c);
+    if((k>=59&&k<=68)||k==87||k==88){if(k!=60&&k!=66&&ram_status().state==RAM_PLANNED){ram_cancel();logline("RAM FORMAT: CANCELLED");}view=k==88?11:k==87?10:k-59;draw();serial("VIEW ");if(view==11)serial("11");else if(view==10)serial("10");else uart('0'+view);serial("\n");return;}
+    char c=keys[k];
+    if(view==11){
+        if(ctrl_down){if(c=='s'||c=='q')editor_action(c);draw();return;}
+        if(shift_down){
+            if(c>='a'&&c<='z')c-=32;
+            else {static const u8 low[]={49,50,51,52,53,54,55,56,57,48,45,61,91,93,59,39,96,44,46,47,92},high[]={33,64,35,36,37,94,38,42,40,41,95,43,123,125,58,34,126,60,62,63,124};for(unsigned i=0;i<sizeof(low);i++)if((u8)c==low[i]){c=(char)high[i];break;}}
+        }
+        if(c)keychar(c);
+        return;
+    }
+    if(view==10&&(c=='i'||c=='h'||c=='r'||c=='s')){service_command(c);draw_manager();return;}if(view==9&&c>='1'&&c<='5'){theme_select((unsigned)(c-'1'));draw();return;}if(view==6&&(c=='r'||c=='a'||c=='f'||(c>='1'&&c<='4'))){disk_command(c);draw_disks();return;}if(view==5&&(c=='h'||c=='c'||c=='t'||c=='s'||c=='f')){app_command(c);draw_apps();return;}if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u'||c=='b'||c=='x')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';else if(shift_down&&c>='a'&&c<='z')c-=32;else if(shift_down&&c=='-')c='_';if(c)keychar(c);
 }
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.17\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.18\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -862,7 +966,7 @@ void kernel_main(const BootInfo *info){
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
     scheduler_workers(0);serial("SPARROW: DEMO WORKERS OFF BY DEFAULT / HLT IDLE\n");
-    logline("SPARROW OS 0.17 / NATIVE X86-64");
+    logline("SPARROW OS 0.18 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){
