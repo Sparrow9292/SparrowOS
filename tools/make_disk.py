@@ -21,6 +21,19 @@ def gpt_header(current,other,entry_lba,entries_crc,media=False):
 def dir_entry(name,attr,cluster,size=0):
     e=bytearray(32);e[:11]=name; e[11]=attr
     put(e,20,'H',(cluster>>16)&65535);put(e,26,'HI',cluster&65535,size);return e
+def long_entries(name,short):
+    units=list(struct.unpack('<'+'H'*(len(name.encode('utf-16le'))//2),name.encode('utf-16le')))
+    assert 0<len(units)<=255
+    count=(len(units)+12)//13
+    if len(units)<count*13:units += [0]+[0xffff]*(count*13-len(units)-1)
+    c=0
+    for ch in short:c=(((c&1)<<7)+(c>>1)+ch)&255
+    result=bytearray()
+    for order in range(count,0,-1):
+        e=bytearray(32);e[0]=order|(0x40 if order==count else 0);e[11]=0xf;e[13]=c
+        for off,val in zip((1,3,5,7,9,14,16,18,20,22,24,28,30),units[(order-1)*13:order*13]):put(e,off,'H',val)
+        result+=e
+    return result
 def write_image(efi_path,out_path,media=False):
     payload=b'' if media else pathlib.Path(efi_path).read_bytes()
     if not media and (not payload.startswith(b'MZ') or len(payload)>4*1024*1024): raise ValueError('not expected EFI executable')
@@ -71,7 +84,20 @@ def write_image(efi_path,out_path,media=False):
             chain=[next_cluster+2*i for i in range(n)]
             next_cluster+=2*n
             allocations.append((name,data,chain))
-        put(fs,488,'II',clusters-3-count-sum(len(chain) for _,_,chain in allocations),next_cluster);put(fs,508,'I',0xaa550000)
+        # Synthetic data media: two nested directories. The LFN chain of the
+        # first report deliberately spans two noncontiguous directory clusters.
+        dirs=[];long_files=[]
+        if media:
+            work,report_a,report_b=next_cluster,next_cluster+2,next_cluster+5
+            next_cluster+=7
+            for alias,longname,data in [
+                (b'NOTES   TXT','Quarterly notes.txt',b'QUARTERLY NOTES: 42 HOURS\n'),
+                (b'RUSREP  TXT','Отчёт за месяц.txt',b'MONTHLY TOTAL: 12345\n'),
+                (b'SOURCE  C  ','Example source.c',b'int main(){return 6*7;}\n')]:
+                long_files.append((alias,longname,data,next_cluster))
+                next_cluster+=1
+            dirs=[(work,0x0fffffff),(report_a,report_b),(report_b,0x0fffffff)]
+        put(fs,488,'II',clusters-3-count-sum(len(chain) for _,_,chain in allocations)-len(dirs)-len(long_files),next_cluster);put(fs,508,'I',0xaa550000)
         sector(START+1,fs);sector(START+7,fs)
         fat=bytearray(fat_size*SECTOR)
         for cluster,value in [(0,0x0ffffff8),(1,0x0fffffff),(2,0x0fffffff),(3,0x0fffffff),(4,0x0fffffff)]:
@@ -79,11 +105,29 @@ def write_image(efi_path,out_path,media=False):
         for i in range(count):put(fat,(5+i)*4,'I',0x0fffffff if i==count-1 else 6+i)
         for _,_,chain in allocations:
             for j,n in enumerate(chain):put(fat,n*4,'I',chain[j+1] if j+1<len(chain) else 0x0fffffff)
+        for n,value in dirs:put(fat,n*4,'I',value)
+        for _,_,_,n in long_files:put(fat,n*4,'I',0x0fffffff)
         sector(START+reserved,fat);sector(START+reserved+fat_size,fat)
         def cluster(n,data): sector(first_data+n-2,data)
         root=dir_entry(b'SPARROW USB' if media==3 else b'SPARROW NVM' if media==2 else b'SPARROW MED' if media else b'SPARROW OS ',8,0)
         if not media:root+=dir_entry(b'EFI        ',16,3)
         for name,data,chain in allocations:root+=dir_entry(name,32,chain[0],len(data))
+        if media:
+            root+=long_entries('Work files',b'WORKFILE   ')+dir_entry(b'WORKFILE   ',16,work)
+            wd=dir_entry(b'.          ',16,work)+dir_entry(b'..         ',16,0)
+            wd+=long_entries('Monthly reports',b'REPORTS    ')+dir_entry(b'REPORTS    ',16,report_a)
+            cluster(work,wd)
+            rd=dir_entry(b'.          ',16,report_a)+dir_entry(b'..         ',16,work)
+            # Deleted slots leave the final slot for the first LFN record.
+            rd+=bytes([0xe5])+bytes(31)
+            rd+=(bytes([0xe5])+bytes(31))*12
+            records=bytearray()
+            for alias,longname,data,n in long_files:
+                records+=long_entries(longname,alias)+dir_entry(alias,32,n,len(data))
+                cluster(n,data)
+            rd+=records
+            assert len(rd)>512 and len(rd)<=1024
+            cluster(report_a,rd[:512]);cluster(report_b,rd[512:])
         efi=dir_entry(b'.          ',16,3)+dir_entry(b'..         ',16,0)+dir_entry(b'BOOT       ',16,4)
         bootdir=dir_entry(b'.          ',16,4)+dir_entry(b'..         ',16,3)+dir_entry(b'BOOTX64 EFI',32,5,len(payload))
         cluster(2,root)

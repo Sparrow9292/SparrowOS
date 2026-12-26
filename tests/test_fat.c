@@ -23,7 +23,7 @@ int main(int argc,char**argv){
     assert(argc==2);image=fopen(argv[1],"rb");assert(image);
     assert(!fseek(image,0,SEEK_END));capacity=(u64)ftell(image)/512;
     FatVolume v;FatFile list[FAT_LIST_LIMIT];
-    assert(fat_mount(0,&v));assert(fat_list(&v,list)==2);
+    assert(fat_mount(0,&v));assert(fat_list(&v,list)==3);
     u8 data[8192];usize length=0;
     assert(fat_read(&v,"MEDIA   TXT",data,sizeof(data),&length));
     u32 clusters=0,extents=0;assert(fat_analyze(&v,"MEDIA   TXT",&clusters,&extents)&&clusters==2&&extents==2);

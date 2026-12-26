@@ -13,9 +13,9 @@
 
 F10: выбрать тему. В обычной сборке или если носитель отсутствует, выбор не переживает перезагрузку. Для LAB — тестовый сценарий `tests/settings_vm.py`, две сборки в отдельных каталогах (обычная make, lab make LAB=1). Персональные настройки, автоматическая смена по времени, полноценное хранение файлов/учётных записей пока не реализованы.
 
-В архиве тестовая сборка называется `build/SparrowOS-0.19-SettingsLab-VM-ONLY.img`. При доступных QEMU/OVMF можно повторить именно проверку (не запускать на железе):
+В архиве тестовая сборка называется `build/SparrowOS-0.20-SettingsLab-VM-ONLY.img`. При доступных QEMU/OVMF можно повторить именно проверку (не запускать на железе):
 ```sh
-SETTINGS_LAB_IMAGE="$PWD/build/SparrowOS-0.19-SettingsLab-VM-ONLY.img" python3 tests/settings_vm.py
+SETTINGS_LAB_IMAGE="$PWD/build/SparrowOS-0.20-SettingsLab-VM-ONLY.img" python3 tests/settings_vm.py
 ```
 Тестовый диск создаётся автоматически в временном каталоге и удаляется после проверки. Основной образ не изменяется. Режим LAB не предназначен для сохранения реальных документов или паролей.
 
@@ -23,7 +23,7 @@ SETTINGS_LAB_IMAGE="$PWD/build/SparrowOS-0.19-SettingsLab-VM-ONLY.img" python3 t
 Маркер SPARROW SETTINGS LAB V016 и серийный номер SPARROW-SETTINGS-016. Помимо LBA1/2 для темы, теперь отдельные ограниченные банки LBA16–145 для снимков RAM-файлов (ARCHIVE_LAB.md). Прежний маркер V015 отклоняется. Обычная сборка без аппаратной записи.
 
 ## 0.18: восстановление текста редактора
-Отдельный тест `EDITOR_VM_ONLY=1 SETTINGS_LAB_IMAGE="$PWD/build/SparrowOS-0.19-SettingsLab-VM-ONLY.img" python3 tests/settings_vm.py` набирает и сохраняет многострочный текст, создаёт снимок RAM, заново запускает VM, сверяет содержимое и открывает редактор. Синтетический диск создаётся автоматически.
+Отдельный тест `EDITOR_VM_ONLY=1 SETTINGS_LAB_IMAGE="$PWD/build/SparrowOS-0.20-SettingsLab-VM-ONLY.img" python3 tests/settings_vm.py` набирает и сохраняет многострочный текст, создаёт снимок RAM, заново запускает VM, сверяет содержимое и открывает редактор. Синтетический диск создаётся автоматически.
 
 ## 0.19
 COMPILER_VM_ONLY=1: тест сохранения исходника и собственного SPX, повторный запуск после новой VM. COMPILER.md.

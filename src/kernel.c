@@ -34,6 +34,11 @@ static FatVolume volumes[DISK_MAX];
 static unsigned selected_disk;
 static int disk_test_ok,disk_app_ok;
 static char disk_preview[72],fragment_preview[72];
+static FatPathEntry path_rows[FAT_LIST_LIMIT];
+static unsigned path_count,path_mode;
+static int path_more;
+static char path_label[72],path_notice[72],path_preview[72];
+static u8 path_buffer[RAM_FILE_BYTES];
 static u8 disk_buffer[APP_HEADER+2*APP_PAGE];
 static char vendor[13], cpu_brand[49];
 static char cmd[80]; static unsigned cmdlen;
@@ -419,6 +424,7 @@ static int disk_readtest(void){
     copy(disk_preview,"FOUR MEDIA / SATA NVME USB / FRAGMENTED FAT CHAINS",72);return 1;
 }
 static void disk_command(char c){
+    path_mode=0;
     if(c=='1'||c=='2'||c=='3'||c=='4'){
         unsigned i=(unsigned)(c-'1');if(i<disk_count()&&disk_info(i).transport!=DISK_RAM){selected_disk=i;fragment_preview[0]=0;}return;
     }
@@ -438,7 +444,50 @@ static void disk_command(char c){
     logline(disk_app_ok?"DISK SPX EXECUTION: PASS":"DISK SPX EXECUTION: FAIL / SELECT TEST MEDIA");
     if(disk_app_ok)app_info();
 }
+/* Render validated UTF-8 names in our own ASCII/Cyrillic font. Other
+ * Unicode characters remain intact in the API and serial output. */
+static const u8* code_glyph(char c);
+static void name_text(int x,int y,const char*s,unsigned max,u32 rgb){
+    for(unsigned n=0;*s&&n<max;n++,x+=12){
+        unsigned c=(u8)*s++;const u8*r;
+        if(c>=0xc0&&c<0xe0){c=((c&31)<<6)|((u8)*s++&63);}
+        else if(c>=0xe0&&c<0xf0){s+=2;c='?';}
+        else if(c>=0xf0){s+=3;c='?';}
+        if(c>=0x430&&c<=0x44f)c-=32;
+        if(c==0x401||c==0x451)r=dot_yo;
+        else if(c>=0x410&&c<=0x42f)r=dot_cyrillic[c-0x410];
+        else if(c>=32&&c<=126)r=code_glyph((char)c);
+        else r=glyph('?');
+        for(unsigned j=0;j<7;j++)for(unsigned i=0;i<5;i++)if(r[j]&(16>>i))box(x+i*2,y+j*2,2,2,rgb);
+    }
+}
+static void draw_path(void){
+    int w=hw.width,h=hw.height,m=w<800?16:32,y=w<800?78:94;
+    box(m,y-4,w-2*m,h-y-54,panel);
+    dot_text(m+16,y+14,"FILE BROWSER",5,teal);
+    if(w>=960)dot_text(m+410,y+14,"КАТАЛОГИ",5,ink);
+    text(m+16,y+55,"READ ONLY / GPT FAT32 / LONG NAMES / NESTED DIRECTORIES",1,muted);
+    text(m+16,y+81,path_label,1,ink);
+    text(m+16,y+105,path_notice,1,teal);
+    if(path_mode==1){
+        unsigned visible=(unsigned)((h>y+230?(h-y-230):0)/30);
+        if(visible>FAT_LIST_LIMIT)visible=FAT_LIST_LIMIT;
+        for(unsigned i=0;i<path_count&&i<visible;i++){
+            int yy=y+132+i*30;box(m+16,yy,w-2*m-32,26,0x102337);
+            text(m+28,yy+9,path_rows[i].file.directory?"DIR":"FILE",1,teal);
+            name_text(m+76,yy+6,path_rows[i].display,(unsigned)((w-2*m-236)/12),ink);
+            text(w-m-150,yy+9,path_rows[i].file.name,1,muted);
+        }
+        if(path_more||path_count>visible)text(m+16,h-100,"LIST LIMITED / MORE ENTRIES EXIST",1,muted);
+    }else{
+        box(m+16,y+132,w-2*m-32,84,0x102337);
+        text(m+28,y+145,"BYTE PREVIEW (FIRST 70 PRINTABLE CHARACTERS)",1,muted);
+        name_text(m+28,y+173,path_preview,(unsigned)((w-2*m-64)/12),ink);
+    }
+    text(m+16,h-76,"F2: FATDIR DEVICE /PATH   FATOPEN DEVICE /PATH   1-4: STORAGE OVERVIEW",1,muted);
+}
 static void draw_disks(void){
+    if(path_mode){draw_path();return;}
     int w=hw.width,h=hw.height,m=w<800?16:32,y=w<800?78:94;
     char line[72],n[24];
     box(m,y-4,w-2*m,h-y-54,panel);
@@ -459,7 +508,7 @@ static void draw_disks(void){
     int ry=y+192;
     text(m+16,ry,"1-4 SELECT    R READ TEST    A RUN APP    F FRAGMENT ANALYSIS",1,muted);
     FatFile list[FAT_LIST_LIMIT];unsigned count=selected_disk<disk_count()?fat_list(&volumes[selected_disk],list):0;
-    text(m+16,ry+26,"ROOT DIRECTORY (SHORT NAMES)",1,ink);
+    text(m+16,ry+26,"ROOT DIRECTORY (FAST 8.3 VIEW) / F2 FATDIR 2 /",1,ink);
     for(unsigned i=0;i<count&&i<6;i++){
         int yy=ry+44+i*31;box(m+16,yy,w-2*m-32,26,0x102337);
         text(m+28,yy+8,list[i].name,1,teal);
@@ -563,6 +612,49 @@ static void draw_appearance(void){
 static void theme_select(unsigned t){if(t<5){theme=t;char line[72];copy(line,"THEME: ",72);append(line,theme_names[t],72);logline(line);
         logline(settings_save(t)?"SETTINGS SAVE: PASS":"SETTINGS SAVE: SESSION ONLY");view=9;}}
 static int starts(const char*a,const char*b){while(*b)if(*a++!=*b++)return 0;return 1;}
+/* Read an explicitly selected external volume; imports only create a new
+ * volatile RAM file, never overwrite a local file or any source device. */
+static int path_command(const char*c){
+    unsigned op=0,off=0;
+    if(starts(c,"fatdir ")){op=1;off=7;}
+    else if(starts(c,"fatopen ")){op=2;off=8;}
+    else if(starts(c,"fatimport ")){op=3;off=10;}
+    else return 0;
+    const char*p=c+off;
+    unsigned d=0;char dest[16]={0};int valid=0;
+    path_count=0;path_more=0;path_preview[0]=0;path_label[0]=0;
+    if(p[0]>='1'&&p[0]<='4'&&p[1]==' '){
+        d=(unsigned)(p[0]-'1');p+=2;valid=d<disk_count()&&disk_info(d).transport!=DISK_RAM&&volumes[d].mounted;
+        if(op==3){
+            unsigned n=0;
+            while(*p&&*p!=' '&&n+1<sizeof(dest))dest[n++]=*p++;
+            if(!n||*p!=' ')valid=0;
+            else p++;
+        }
+    }
+    int ok=0;usize bytes=0;
+    if(valid){
+        selected_disk=d;
+        copy(path_label,"DEVICE ",72);char n[24];number(n,d+1);append(path_label,n,72);append(path_label," : ",72);append(path_label,p,72);
+        if(op==1)ok=fat_path_list(&volumes[d],p,path_rows,&path_count,&path_more);
+        else ok=fat_path_read(&volumes[d],p,path_buffer,sizeof(path_buffer),&bytes);
+        if(ok&&op==3)ok=ram_file_write(dest,path_buffer,bytes,0);
+    }
+    if(op==1){
+        copy(path_notice,ok?"PATH LIST: PASS":"PATH LIST: DENIED OR FAILED",72);logline(path_notice);
+        if(ok)for(unsigned i=0;i<path_count;i++){serial("ENTRY: ");serial(path_rows[i].display);serial(" / ");serial(path_rows[i].file.name);serial("\n");}
+        path_mode=1;view=6;
+    }else if(op==2){
+        copy(path_notice,ok?"PATH READ: PASS / BYTES: ":"PATH READ: DENIED OR FAILED",72);
+        if(ok){char n[24];number(n,bytes);append(path_notice,n,72);
+            unsigned i=0;for(;i<bytes&&i<70;i++){u8 ch=path_buffer[i];path_preview[i]=ch>=32&&ch<=126?(char)ch:'.';}path_preview[i]=0;}
+        logline(path_notice);if(ok)logline(path_preview);path_mode=2;view=6;
+    }else{
+        copy(file_result,ok?"PATH IMPORT: PASS / RAM ONLY":"PATH IMPORT: DENIED OR FAILED",72);file_preview[0]=0;
+        logline(file_result);view=8;
+    }
+    return 1;
+}
 static int file_command(const char*c){
     unsigned op=0,off=0;
     if(starts(c,"ramnew ")){op=1;off=7;}
@@ -780,7 +872,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.19  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.20  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK","F11 TASKS+","F12 EDITOR"};
     for(unsigned i=0;i<12;i++){int tw=(w-2*m)/12;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -857,13 +949,14 @@ static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
     if(eq(cmd,"formatram")||eq(cmd,"confirmram")||eq(cmd,"cancelram")||eq(cmd,"ramfile")||eq(cmd,"ramcheck"))format_command(cmd);
     else if(ram_status().state==RAM_PLANNED){ram_cancel();logline("RAM FORMAT: CANCELLED / REENTER COMMAND");}
+    else if(path_command(cmd)){}
     else if(file_command(cmd)){}
     else if(eq(cmd,"theme dark"))theme_select(0);
     else if(eq(cmd,"theme light"))theme_select(1);
     else if(eq(cmd,"theme ocean"))theme_select(2);
     else if(eq(cmd,"theme sunset"))theme_select(3);
     else if(eq(cmd,"theme graphite"))theme_select(4);
-    else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");logline("RAMNEW RAMEDIT RAMREAD RAMDEL RAMLIST RAMSAVE RAMRESTORE");}
+    else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");logline("RAMNEW RAMEDIT RAMREAD RAMDEL RAMLIST RAMSAVE RAMRESTORE");logline("FATDIR FATOPEN FATIMPORT / DEVICE 1-4 / ABSOLUTE PATH");}
     else if(starts(cmd,"editnew ")||starts(cmd,"edit ")){int create=starts(cmd,"editnew ");int ok=editor_open(cmd+(create?8:5),create);
         if(ok){editor_top=editor_left=0;editor_message(create?"EDITOR NEW: PASS":"EDITOR OPEN: PASS");view=11;}
         else editor_message("EDITOR OPEN: DENIED / UNSAVED OR INVALID FILE");
@@ -966,7 +1059,7 @@ static void scan(u8 k){
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.19\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.20\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -1018,7 +1111,7 @@ void kernel_main(const BootInfo *info){
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
     scheduler_workers(0);serial("SPARROW: DEMO WORKERS OFF BY DEFAULT / HLT IDLE\n");
-    logline("SPARROW OS 0.19 / NATIVE X86-64");
+    logline("SPARROW OS 0.20 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){

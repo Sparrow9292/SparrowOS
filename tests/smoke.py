@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.19.vdi' if disk_format=='vdi' else 'SparrowOS-0.19.img')
+disk=r/'build'/('SparrowOS-0.20.vdi' if disk_format=='vdi' else 'SparrowOS-0.20.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -36,13 +36,14 @@ def wait_text(proc,serial,marker,timeout):
     raise RuntimeError(f'No {marker!r}; serial tail={data[-1000:]!r}')
 def key(proc,*keys):
     qmp(proc,{'execute':'send-key','arguments':{'keys':[{'type':'qcode','data':k} for k in keys],'hold-time':30}})
-    time.sleep(.11)
+    time.sleep(float(os.environ.get('KEY_DELAY','0.15')))
 def type_text(proc,s):
     for c in s:
         if c==' ':key(proc,'spc')
         elif c=='\n':key(proc,'ret')
         elif c=='+':key(proc,'shift','equal')
         elif c=='.':key(proc,'dot')
+        elif c=='/':key(proc,'slash')
         else:key(proc,c)
 with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
     t=pathlib.Path(tmp);v=t/'vars.fd';shutil.copyfile(vars_file,v);serial=t/'serial.log'
@@ -58,12 +59,12 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
         args+=['-device','usb-ehci,id=ehci','-device','usb-storage,drive=bootdisk,bus=ehci.0,port=1,bootindex=1,removable=on']
     else:
         args+=['-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
-               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.19.img"}',
+               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.20.img"}',
                '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
-               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.19.img"}',
+               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.20.img"}',
                '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST',
                '-device','usb-ehci,id=ehci',
-               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.19.img"}',
+               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.20.img"}',
                '-device','usb-storage,drive=usbdrive,bus=ehci.0,port=1,removable=on']
     args+=['-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
@@ -395,6 +396,22 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             ram_command('editdiscard',b'EDITOR DISCARDED')
             ram_command('ramread code.c',b'int Answer = 43;.// test')
             print('PASS: F12 native editor saved actual multiline mixed-case source, navigation changed 42 to 43, reread exact bytes; dirty close and new file denied, explicit discard retained saved text',flush=True)
+            ram_command('fatdir 2 /work files',b'PATH LIST: PASS','path-work')
+            ram_command('fatdir 2 /work files/monthly reports',b'PATH LIST: PASS','path-reports')
+            assert 'ENTRY: Отчёт за месяц.txt / RUSREP.TXT'.encode() in serial.read_bytes()
+            assert b'ENTRY: Quarterly notes.txt / NOTES.TXT' in serial.read_bytes()
+            ram_command('fatopen 2 /workfile/reports/quarterly notes.txt',b'QUARTERLY NOTES: 42 HOURS.','path-notes')
+            ram_command('fatopen 3 /workfile/reports/rusrep.txt',b'MONTHLY TOTAL: 12345.','path-nvme')
+            ram_command('fatopen 4 /workfile/reports/rusrep.txt',b'MONTHLY TOTAL: 12345.','path-usb')
+            ram_command('fatdir 2 /workfile/../reports',b'PATH LIST: DENIED OR FAILED')
+            ram_command('fatopen 2 /workfile/reports/missing.txt',b'PATH READ: DENIED OR FAILED')
+            ram_command('fatimport 2 imported.c /workfile/reports/source.c',b'PATH IMPORT: PASS','path-import')
+            ram_command('fatimport 2 imported.c /workfile/reports/source.c',b'PATH IMPORT: DENIED OR FAILED')
+            ram_command('ramread imported.c',b'int main(){return 6*7;}.')
+            ram_command('edit imported.c',b'EDITOR OPEN: PASS','path-editor')
+            key(proc,'ctrl','q')
+            ram_command('ramdel imported.c',b'RAM DELETE: PASS')
+            print('PASS: native FAT32 nested folders and long names, UTF-8 Cyrillic listing, exact text on SATA/NVMe/USB, traversal and missing files denied, import to RAM and open in native editor, duplicate import denied',flush=True)
             # Source written inside Sparrow Editor, compiled inside kernel,
             # read back from RAM as SPX and executed through existing CPL3 ABI.
             ram_command('editnew calc2.c',b'EDITOR NEW: PASS')

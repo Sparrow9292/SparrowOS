@@ -9,7 +9,7 @@ FLAGS += -DSPARROW_SETTINGS_LAB
 endif
 OBJS = $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/entry.o $(BUILD)/memory.o $(BUILD)/exceptions.o $(BUILD)/isr.o $(BUILD)/paging.o $(BUILD)/gdt.o $(BUILD)/cpu_entry.o $(BUILD)/scheduler.o $(BUILD)/timer_entry.o $(BUILD)/user.o $(BUILD)/user_entry.o $(BUILD)/app.o $(BUILD)/app_catalog.o $(BUILD)/disk.o $(BUILD)/sata.o $(BUILD)/nvme.o $(BUILD)/pci.o $(BUILD)/fat.o $(BUILD)/usb.o $(BUILD)/usb_protocol.o $(BUILD)/ramformat.o $(BUILD)/settings.o $(BUILD)/archive.o $(BUILD)/service.o $(BUILD)/editor.o $(BUILD)/compiler.o
 .PHONY: all clean
-all: $(BUILD)/SparrowOS-0.19.img $(BUILD)/SparrowMedia-0.19.img $(BUILD)/SparrowNvme-0.19.img $(BUILD)/SparrowUsb-0.19.img
+all: $(BUILD)/SparrowOS-0.20.img $(BUILD)/SparrowMedia-0.20.img $(BUILD)/SparrowNvme-0.20.img $(BUILD)/SparrowUsb-0.20.img
 $(BUILD):
 	mkdir -p $@
 $(BUILD)/%.o: src/%.c src/boot.h src/font.h src/dot_font.h src/memory.h src/exceptions.h src/paging.h src/gdt.h src/scheduler.h src/user.h src/app.h src/disk.h src/fat.h src/pci.h src/usb.h src/ramformat.h src/settings.h src/archive.h src/service.h src/editor.h src/editor_font.h src/compiler.h | $(BUILD)
@@ -28,13 +28,13 @@ $(BUILD)/app_catalog.o: src/app_catalog.S $(APP_FILES) | $(BUILD)
 $(BUILD)/BOOTX64.EFI: $(OBJS)
 	@if $(OBJDUMP) -r $^ | grep -q GOTPCREL; then echo "Unsupported GOT-relative object relocation"; exit 1; fi
 	$(LD) -mi386pep --subsystem 10 --entry efi_main --image-base 0x100000 --enable-reloc-section --no-insert-timestamp --strip-all -o $@ $^
-$(BUILD)/SparrowOS-0.19.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(APP_FILES)
+$(BUILD)/SparrowOS-0.20.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(APP_FILES)
 	python3 tools/make_disk.py $< $@
-$(BUILD)/SparrowMedia-0.19.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(BUILD)/disk.spx
+$(BUILD)/SparrowMedia-0.20.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(BUILD)/disk.spx
 	python3 tools/make_disk.py $< $@ --media
-$(BUILD)/SparrowNvme-0.19.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(BUILD)/nvme.spx
+$(BUILD)/SparrowNvme-0.20.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(BUILD)/nvme.spx
 	python3 tools/make_disk.py $< $@ --nvme
-$(BUILD)/SparrowUsb-0.19.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(BUILD)/usb.spx
+$(BUILD)/SparrowUsb-0.20.img: $(BUILD)/BOOTX64.EFI tools/make_disk.py $(BUILD)/usb.spx
 	python3 tools/make_disk.py $< $@ --usb
 clean:
-	rm -f $(OBJS) $(APP_FILES) $(BUILD)/app-*.o $(BUILD)/app-*.code $(BUILD)/app-*.data $(BUILD)/BOOTX64.EFI $(BUILD)/SparrowOS-0.19.img $(BUILD)/SparrowMedia-0.19.img $(BUILD)/SparrowNvme-0.19.img $(BUILD)/SparrowUsb-0.19.img
+	rm -f $(OBJS) $(APP_FILES) $(BUILD)/app-*.o $(BUILD)/app-*.code $(BUILD)/app-*.data $(BUILD)/BOOTX64.EFI $(BUILD)/SparrowOS-0.20.img $(BUILD)/SparrowMedia-0.20.img $(BUILD)/SparrowNvme-0.20.img $(BUILD)/SparrowUsb-0.20.img
