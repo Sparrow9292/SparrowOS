@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.15.vdi' if disk_format=='vdi' else 'SparrowOS-0.15.img')
+disk=r/'build'/('SparrowOS-0.16.vdi' if disk_format=='vdi' else 'SparrowOS-0.16.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -58,12 +58,12 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
         args+=['-device','usb-ehci,id=ehci','-device','usb-storage,drive=bootdisk,bus=ehci.0,port=1,bootindex=1,removable=on']
     else:
         args+=['-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
-               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.15.img"}',
+               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.16.img"}',
                '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
-               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.15.img"}',
+               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.16.img"}',
                '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST',
                '-device','usb-ehci,id=ehci',
-               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.15.img"}',
+               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.16.img"}',
                '-device','usb-storage,drive=usbdrive,bus=ehci.0,port=1,removable=on']
     args+=['-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
@@ -135,8 +135,25 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             key(proc,'f3');wait_text(proc,serial,b'VIEW 2',15)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/system.ppm')}})
             print('PASS: keyboard scan-code path changes system view',flush=True)
+            # Normal idle has no demo workers: the shell HLT-wakes on timer
+            # while worker counters and scheduler switches remain unchanged.
+            key(proc,'f2');snap=[]
+            for _ in range(2):
+                start=len(serial.read_bytes());type_text(proc,'idleinfo\n')
+                deadline=time.monotonic()+15
+                while time.monotonic()<deadline:
+                    fresh=serial.read_bytes()[start:]
+                    if b'IDLE SWITCHES:' in fresh:break
+                    time.sleep(.1)
+                else:raise RuntimeError('No idle statistics')
+                assert b'DEMO WORKERS: OFF' in fresh
+                snap.append([int(re.search(name+rb': ([0-9]+)',fresh).group(1)) for name in (b'IDLE HLT WAKEUPS',b'IDLE WORK A',b'IDLE WORK B',b'IDLE SWITCHES')])
+                time.sleep(.5)
+            assert snap[1][0]>snap[0][0] and snap[1][1:]==snap[0][1:],snap
+            print('PASS: idle shell HLT wakeups advance, worker work and context switches stay unchanged; demo workers off by default',flush=True)
             key(proc,'f4');wait_text(proc,serial,b'VIEW 3',15)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/tasks.ppm')}})
+            key(proc,'p');wait_text(proc,serial,b'WORKERS RESUMED',15)
             key(proc,'p');wait_text(proc,serial,b'WORKERS PAUSED',15)
             qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/tasks-paused.ppm')}})
             key(proc,'p');wait_text(proc,serial,b'WORKERS RESUMED',15)

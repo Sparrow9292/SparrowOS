@@ -1,15 +1,16 @@
-Sparrow OS 0.15 — Developer Preview, 2026-12-26
+Sparrow OS 0.16 — Developer Preview, 2026-12-26
 Original freestanding x86-64 PE EFI; no other OS runtime.
-Independent clean default build reproduced EFI, RAW boot/data images, SPX packages; lab clean rebuild reproduced lab boot image. VDI compared equal to RAW. SHA-256 unchanged after the VM tests. Ordinary SATA object contains no sata_settings_* symbols.
-Host UBSan checks PASS: memory allocator, SPX parser, FAT reader, disk registry, USB protocol, RAM CRUD/formatter, settings record and two-slot failure/restore behavior. Settings fixture corruption test flipped one bit separately in every record byte; all rejected. Mock failed-write case rejected and prior record retained.
-QEMU/OVMF x86-64 full normal smoke: qemu64 256 MiB RAW, Nehalem 512 MiB VDI. Both passed including 289 dynamic jobs created/reaped, previous SATA/NVMe/USB reading and app execution, RAM format and multi-file CRUD, five themes. Initial qemu64 attempt concurrently with Intel and settings test timed out waiting for a file-create keyboard marker; immediate standalone rerun passed unchanged binaries. Intel and LAB passed first run.
-Separate VM-only settings test: nine fresh QEMU starts using a disposable 1 MiB file and snapshot boot image. Default build could not write, Ocean saved and restored on fresh boot, Sunset saved to alternate record, corrupt newest falls back to Ocean, corrupt both/absent/wrong serial/wrong marker remain session-only. Only two designated record sectors changed; no physical media touched. Screenshots are actual VM captures. The lab executable is for VM only and separate from normal image; no general filesystem persistence, physical format, defrag/TRIM, account authentication, automatic theme switching or Office compatibility yet.
+Independent clean default build reproduced EFI, RAW boot/data images, SPX packages; lab clean rebuild reproduced lab boot image. VDI compared equal to RAW. SHA-256 unchanged after the VM tests. Ordinary SATA object contains no sata_settings_* or sata_archive_* symbols.
+Host UBSan checks PASS: memory allocator, SPX parser, FAT reader, disk registry, USB protocol, RAM CRUD/formatter, settings records, file snapshot. File snapshot tests include 4096-byte binary, zero-length file, restart, nonempty restore refusal, replacement, interrupted bank commit, prior bank preserved and corrupt pair failure.
+QEMU/OVMF x86-64 normal smoke PASS: qemu64 256 MiB RAW and Nehalem 512 MiB VDI. Both retain all previous tests (289 dynamic jobs, reading external devices, RAM storage, five themes). Idle HLT wakeups advance while demo worker counts and context switches stay unchanged in both tests. Explicit manual resume/pause tests and prior unified scheduler tests pass. No physical-PC CPU/energy measurement; scheduler tick counters are not CPU utilization.
+Separate VM-only settings/archive test: nine fresh starts. Default build refused writing; Ocean saved/restored; two text files saved in a bank, restored after new VM, nonempty restore refused. Edit/delete and second bank committed. Corrupted newest payload falls back to original files; corrupted both refused. Absent/wrong serial/wrong marker refused. No changes outside the permitted lab sectors; boot images unchanged. All screenshots actual VM captures. Lab only; physical writes, real account authorization, general persistent filesystem, Office and automatic application-service management are not implemented.
 
 --- RAW / qemu64 ---
 PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
 PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
 PASS: live kernel accepts keyboard input and computes 12+30=42
 PASS: keyboard scan-code path changes system view
+PASS: idle shell HLT wakeups advance, worker work and context switches stay unchanged; demo workers off by default
 PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
 PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces
 PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session
@@ -28,6 +29,7 @@ PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after Ex
 PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
 PASS: live kernel accepts keyboard input and computes 12+30=42
 PASS: keyboard scan-code path changes system view
+PASS: idle shell HLT wakeups advance, worker work and context switches stay unchanged; demo workers off by default
 PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
 PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces
 PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session
@@ -41,5 +43,5 @@ PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservat
 PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10
 PASS: deliberate general protection fault with hardware error code caught; diagnostic panic screen, no reboot
 
---- SETTINGS VM LAB ---
-PASS: default build cannot write settings, lab saves two slots, real new VM restores Ocean, newer record corruption falls back, both corrupt/absent/wrong identity/marker remain session-only; only two settings sectors changed; boot images unchanged
+--- SETTINGS/ARCHIVE VM LAB ---
+PASS: default build cannot write settings, lab saves two slots, real new VM restores Ocean, newer record corruption falls back, both corrupt/absent/wrong identity/marker remain session-only; file archive two banks, restored after reboot, nonempty restore rejected, damaged latest snapshot falls back, no writes outside bounded lab sectors; boot images unchanged

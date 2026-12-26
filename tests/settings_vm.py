@@ -6,7 +6,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 lab=pathlib.Path(os.environ['SETTINGS_LAB_IMAGE']).resolve()
-normal=r/'build/SparrowOS-0.15.img'
+normal=r/'build/SparrowOS-0.16.img'
 def read_obj(p,timeout=10):
     data=b'';end=time.monotonic()+timeout
     while time.monotonic()<end:
@@ -37,9 +37,9 @@ def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 before={p:digest(p) for p in (lab,normal)}
 with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
     t=pathlib.Path(td)
-    fixture=t/'settings.img'; original=bytearray(2048*512);tag=b'SPARROW SETTINGS LAB V015';original[:len(tag)]=tag
+    fixture=t/'settings.img'; original=bytearray(2048*512);tag=b'SPARROW SETTINGS LAB V016';original[:len(tag)]=tag
     fixture.write_bytes(original)
-    def run(label,boot,expect,disk=fixture,theme=None,persist=False,wrong_serial=False):
+    def run(label,boot,expect,disk=fixture,theme=None,persist=False,wrong_serial=False,actions=()):
         assert boot in (lab,normal) and boot.is_file()
         if disk is not None: assert disk.is_file() and disk.parent==t
         v=t/(label+'-vars.fd');shutil.copyfile(ovmf/'OVMF_VARS_4M.fd',v);serial=t/(label+'.log')
@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
              '-drive',f'if=none,id=bootdisk,format=raw,snapshot=on,file={boot}',
              '-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,model=SPARROW TEST HDD']
         if disk is not None:
-            cmd+=['-drive',f'if=none,id=settings,format=raw,file={disk}', '-device','ide-hd,drive=settings,bus=ide.1,model=SPARROW SETTINGS LAB,serial='+('WRONG-SERIAL' if wrong_serial else 'SPARROW-SETTINGS-015')]
+            cmd+=['-drive',f'if=none,id=settings,format=raw,file={disk}', '-device','ide-hd,drive=settings,bus=ide.1,model=SPARROW SETTINGS LAB,serial='+('WRONG-SERIAL' if wrong_serial else 'SPARROW-SETTINGS-016')]
         cmd+=['-display','none','-vga','std','-net','none','-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
         if os.environ.get('QEMU_DATA'):cmd.extend(['-L',os.environ['QEMU_DATA']])
         with (r/'build'/('settings-'+label+'-qemu.log')).open('wb') as l:
@@ -62,25 +62,40 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
                     key(p,theme);wait(p,serial,b'SETTINGS SAVE: PASS' if persist else b'SETTINGS SAVE: SESSION ONLY')
                 time.sleep(.35)
                 qmp(p,{'execute':'screendump','arguments':{'filename':str(r/'build'/('settings-'+label+'.ppm'))}})
+                for command,marker in actions:
+                    key(p,'f2');start=len(serial.read_bytes())
+                    for c in command:
+                        key(p,'spc' if c==' ' else 'dot' if c=='.' else c)
+                    key(p,'ret');end=time.monotonic()+35
+                    while time.monotonic()<end:
+                        if marker in serial.read_bytes()[start:]:break
+                        time.sleep(.15)
+                    else:raise RuntimeError(f'Missing {marker!r}: {serial.read_bytes()[start:][-1000:]!r}')
+                if actions:
+                    time.sleep(.35)
+                    qmp(p,{'execute':'screendump','arguments':{'filename':str(r/'build'/('archive-'+label+'.ppm'))}})
                 qmp(p,{'execute':'quit'});p.wait(10)
                 (r/'build'/('serial-settings-'+label+'.log')).write_bytes(serial.read_bytes())
             finally:
                 if p.poll() is None:p.terminate();p.wait(10)
-    run('default-readonly',normal,b'SETTINGS LAB: DISABLED OR ABSENT',theme='3')
+    run('default-readonly',normal,b'SETTINGS LAB: DISABLED OR ABSENT',theme='3',actions=[('ramrestore',b'VM ARCHIVE: DENIED OR FAILED')])
     assert fixture.read_bytes()==original
-    run('save-ocean',lab,b'SETTINGS LAB: EMPTY',theme='3',persist=True)
-    b=fixture.read_bytes();assert b[:512]==original[:512] and b[1536:]==original[1536:] and b[512:520]==b'SPRPREF1'
+    run('save-ocean',lab,b'SETTINGS LAB: EMPTY',theme='3',persist=True,actions=[
+        ('formatram',b'RAM FORMAT PLAN:'),('confirmram',b'RAM FORMAT: PASS'),
+        ('ramnew note.txt first text',b'RAM CREATE: PASS'),('ramnew other.txt second',b'RAM CREATE: PASS'),
+        ('ramsave',b'VM ARCHIVE SAVE: PASS')])
+    b=fixture.read_bytes();assert b[:512]==original[:512] and b[1536:16*512]==original[1536:16*512] and b[81*512:]==original[81*512:] and b[16*512:16*512+8]==b'SPRFIL01' and b[512:520]==b'SPRPREF1'
     assert struct.unpack_from('<II',b,524)==(1,2) and zlib.crc32(b[512:1020])==struct.unpack_from('<I',b,1020)[0]
-    run('restore-ocean',lab,b'SETTINGS RESTORED: OCEAN')
+    run('restore-ocean',lab,b'SETTINGS RESTORED: OCEAN',actions=[('ramrestore',b'VM ARCHIVE RESTORE: PASS'),('ramread note.txt',b'first text'),('ramrestore',b'VM ARCHIVE: DENIED OR FAILED'),('ramread other.txt',b'second')])
     assert fixture.read_bytes()==b
-    run('save-sunset',lab,b'SETTINGS RESTORED: OCEAN',theme='4',persist=True)
-    b=fixture.read_bytes();assert b[:512]==original[:512] and b[1536:]==original[1536:]
+    run('save-sunset',lab,b'SETTINGS RESTORED: OCEAN',theme='4',persist=True,actions=[('ramrestore',b'VM ARCHIVE RESTORE: PASS'),('ramedit note.txt revised text',b'RAM EDIT: PASS'),('ramdel other.txt',b'RAM DELETE: PASS'),('ramsave',b'VM ARCHIVE SAVE: PASS')])
+    b=fixture.read_bytes();assert b[:512]==original[:512] and b[1536:16*512]==original[1536:16*512] and b[146*512:]==original[146*512:] and b[81*512:81*512+8]==b'SPRFIL01'
     assert struct.unpack_from('<II',b,1036)==(2,3) and zlib.crc32(b[1024:1532])==struct.unpack_from('<I',b,1532)[0]
-    bad=bytearray(b);bad[1050]^=1;fixture.write_bytes(bad)
-    run('recover-ocean',lab,b'SETTINGS RESTORED: OCEAN')
+    bad=bytearray(b);bad[1050]^=1;bad[82*512+5]^=1;fixture.write_bytes(bad)
+    run('recover-ocean',lab,b'SETTINGS RESTORED: OCEAN',actions=[('ramrestore',b'VM ARCHIVE RESTORE: PASS'),('ramread note.txt',b'first text'),('ramread other.txt',b'second')])
     assert fixture.read_bytes()==bad
-    bad[540]^=1;fixture.write_bytes(bad)
-    run('corrupt-fallback',lab,b'SETTINGS LAB: INVALID / SESSION ONLY',theme='2')
+    bad[540]^=1;bad[17*512+5]^=1;fixture.write_bytes(bad)
+    run('corrupt-fallback',lab,b'SETTINGS LAB: INVALID / SESSION ONLY',theme='2',actions=[('ramrestore',b'VM ARCHIVE: DENIED OR FAILED')])
     assert fixture.read_bytes()==bad
     run('absent-fallback',lab,b'SETTINGS LAB: DISABLED OR ABSENT',disk=None,theme='2')
     fixture.write_bytes(original)
@@ -90,4 +105,4 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
     run('wrong-marker',lab,b'SETTINGS LAB: DISABLED OR ABSENT',theme='3')
     assert fixture.read_bytes()==bad
 assert all(digest(p)==h for p,h in before.items())
-print('PASS: default build cannot write settings, lab saves two slots, real new VM restores Ocean, newer record corruption falls back, both corrupt/absent/wrong identity/marker remain session-only; only two settings sectors changed; boot images unchanged')
+print('PASS: default build cannot write settings, lab saves two slots, real new VM restores Ocean, newer record corruption falls back, both corrupt/absent/wrong identity/marker remain session-only; file archive two banks, restored after reboot, nonempty restore rejected, damaged latest snapshot falls back, no writes outside bounded lab sectors; boot images unchanged')

@@ -4,6 +4,7 @@
 #include "paging.h"
 #include "pci.h"
 #include "settings.h"
+#include "archive.h"
 #define MAX_PORTS 16u
 #define ST 1u
 #define FRE (1u<<4)
@@ -51,7 +52,7 @@ static int command(unsigned index,u8 op,u64 lba,usize bytes,const u8*input){
     int write=0,flush=0;
 #ifdef SPARROW_SETTINGS_LAB
     write=op==0x35;flush=op==0xea;
-    if((write||flush)&&(index!=settings_unit||!devices[index].ready||lba>2||(write&&(!input||lba<1))))return 0;
+    if((write||flush)&&(index!=settings_unit||!devices[index].ready||(write&&(!input||!((lba>=1&&lba<=2)||(lba>=ARCHIVE_FIRST_LBA&&lba<ARCHIVE_FIRST_LBA+2*ARCHIVE_SECTORS))))))return 0;
 #endif
     if(!p||bytes!=(flush?0u:512u)||(!(op==0xec||op==0x25||write||flush))||!wait_clear(p+8,0x88)||p[13]||p[14])return 0;
     zero(d->list,sizeof(d->list));zero(d->table,sizeof(d->table));zero(d->data,bytes);
@@ -136,13 +137,13 @@ static int sata_read(unsigned i,u64 lba,u8 out[BLOCK_BYTES]){
  * the complete synthetic marker sector, including zero padding. */
 static int str_eq(const char*a,const char*b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
 static int marker(unsigned i){
-    static const char tag[]="SPARROW SETTINGS LAB V015";
+    static const char tag[]="SPARROW SETTINGS LAB V016";
     u8 b[512];if(!sata_read(i,0,b))return 0;
     for(unsigned j=0;j<512;j++)if(b[j]!=(j<sizeof(tag)-1?(u8)tag[j]:0))return 0;
     return 1;
 }
 static int exact(unsigned i){
-    return i<count&&devices[i].ready&&devices[i].sectors==SETTINGS_SECTORS&&str_eq(devices[i].model,"SPARROW SETTINGS LAB")&&str_eq(serial_number[i],"SPARROW-SETTINGS-015");
+    return i<count&&devices[i].ready&&devices[i].sectors==SETTINGS_SECTORS&&str_eq(devices[i].model,"SPARROW SETTINGS LAB")&&str_eq(serial_number[i],"SPARROW-SETTINGS-016");
 }
 int sata_settings_open(void){
     u32 a=1,b,c,d;__asm__ volatile("cpuid":"+a"(a),"=b"(b),"=c"(c),"=d"(d));
@@ -159,5 +160,13 @@ int sata_settings_write(unsigned slot,const u8 b[512]){
     if(slot>=2||!b||!exact(settings_unit)||!marker(settings_unit))return 0;
     unsigned i=settings_unit;
     return command(i,0x35,slot+1,512,b)&&command(i,0xea,0,0,0);
+}
+int sata_archive_read(unsigned bank,unsigned sector,u8 b[512]){
+    return bank<2&&sector<ARCHIVE_SECTORS&&b&&exact(settings_unit)&&sata_read(settings_unit,ARCHIVE_FIRST_LBA+bank*ARCHIVE_SECTORS+sector,b);
+}
+int sata_archive_write(unsigned bank,unsigned sector,const u8 b[512]){
+    if(bank>=2||sector>=ARCHIVE_SECTORS||!b||!exact(settings_unit)||!marker(settings_unit))return 0;
+    unsigned i=settings_unit;
+    return command(i,0x35,ARCHIVE_FIRST_LBA+bank*ARCHIVE_SECTORS+sector,512,b)&&command(i,0xea,0,0,0);
 }
 #endif

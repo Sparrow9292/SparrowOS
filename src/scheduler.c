@@ -24,7 +24,7 @@ static inline void irq_restore(u64 f){if(f&(1ULL<<9))__asm__ volatile("sti":::"m
 static inline u64 rdtsc(void){u32 a,d;__asm__ volatile("rdtsc":"=a"(a),"=d"(d));return ((u64)d<<32)|a;}
 u64 scheduler_guard_address(unsigned i){return i<WORKER_COUNT?(u64)stacks[i].guard:0;}
 void scheduler_init(void){
-    started=0;current=0;workers_enabled=1;slice=0;ticks=0;switches=0;
+    started=0;current=0;workers_enabled=0;slice=0;ticks=0;switches=0;
     for(unsigned i=0;i<TASK_COUNT;i++){contexts[i]=0;task_ticks[i]=0;dispatches[i]=0;}
     dispatches[0]=1;
     for(unsigned i=0;i<WORKER_COUNT;i++){

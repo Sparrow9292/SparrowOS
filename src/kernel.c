@@ -14,13 +14,14 @@
 #include "usb.h"
 #include "ramformat.h"
 #include "settings.h"
+#include "archive.h"
 
 static BootInfo hw;
 static unsigned view=0, shift_down=0, e0=0, theme=0;
 static char file_result[72],file_preview[72];
 static u8 file_buffer[RAM_FILE_BYTES];
 static int memory_ok,break_ok,gdt_ok,vm_ok,ist_ok,sched_ok,user_ok;
-static u64 last_tasks_draw,last_users_draw;
+static u64 last_tasks_draw,last_users_draw,idle_wakes;
 static FatVolume volumes[DISK_MAX];
 static unsigned selected_disk;
 static int disk_test_ok,disk_app_ok;
@@ -523,7 +524,13 @@ static void draw_files(void){
     copy(line,"FILES: ",72);number(n,count);append(line,n,72);append(line," / 8",72);text(m+16,y+394,line,1,ink);
     text(m+16,y+420,file_result[0]?file_result:"NO FILE OPERATION YET",1,teal);
     text(m+16,y+444,file_preview[0]?file_preview:"TEXT PREVIEW / ASCII CLI",1,muted);
-    text(m+16,y+468,"NO SATA / NVME / USB WRITES. FILES LOST AT REBOOT.",1,muted);
+    ArchiveStatus ar=archive_status();
+    if(ar.state==ARCHIVE_OFF)text(m+16,y+468,"VOLATILE ONLY / NO WRITABLE VM LAB DISK",1,muted);
+    else if(ar.state==ARCHIVE_INVALID)text(m+16,y+468,"ARCHIVE INVALID / SESSION ONLY",1,muted);
+    else {
+        copy(line,"VM LAB: RAMSAVE / RAMRESTORE (EMPTY RAM ONLY) / GEN ",72);number(n,ar.sequence);append(line,n,72);text(m+16,y+468,line,1,teal);
+        copy(line,"SAVED FILES: ",72);number(n,ar.count);append(line,n,72);text(m+16,y+487,line,1,muted);
+    }
 }
 static void draw_appearance(void){
     int w=hw.width,h=hw.height,m=w<800?16:32,y=w<800?78:94,cw=(w-2*m-64)/5;
@@ -554,7 +561,11 @@ static int file_command(const char*c){
     else if(starts(c,"ramedit ")){op=2;off=8;}
     else if(starts(c,"ramread ")){op=3;off=8;}
     else if(starts(c,"ramdel ")){op=4;off=7;}
-    else if(eq(c,"ramlist")){copy(file_result,"RAM DIRECTORY LISTED",72);file_preview[0]=0;view=8;logline(file_result);return 1;}
+    else if(eq(c,"ramsave")||eq(c,"ramrestore")){
+        int save=eq(c,"ramsave"),ok=save?archive_save():archive_restore();
+        copy(file_result,ok?(save?"VM ARCHIVE SAVE: PASS":"VM ARCHIVE RESTORE: PASS"):"VM ARCHIVE: DENIED OR FAILED",72);
+        file_preview[0]=0;logline(file_result);view=8;return 1;
+    }else if(eq(c,"ramlist")){copy(file_result,"RAM DIRECTORY LISTED",72);file_preview[0]=0;view=8;logline(file_result);return 1;}
     else return 0;
     char name[16];unsigned j=0;const char*t=c+off;
     while(*t&&*t!=' '&&j<15)name[j++]=*t++;
@@ -591,7 +602,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.15  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.16  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK"};
     for(unsigned i=0;i<10;i++){int tw=(w-2*m)/10;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -656,6 +667,14 @@ static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)|
     else if(op=='*')number(n,a*b);else if(op=='/'&&b)number(n,a/b);else{logline("BAD OPERATOR OR DIVIDE BY ZERO");return;}
     append(out,n,72);logline(out);
 }
+static void idle_info(void){
+    ScheduleStats q=scheduler_stats();char line[72],n[24];
+    logline(q.enabled?"DEMO WORKERS: ON":"DEMO WORKERS: OFF");
+    copy(line,"IDLE HLT WAKEUPS: ",72);number(n,idle_wakes);append(line,n,72);logline(line);
+    copy(line,"IDLE WORK A: ",72);number(n,q.work[0]);append(line,n,72);logline(line);
+    copy(line,"IDLE WORK B: ",72);number(n,q.work[1]);append(line,n,72);logline(line);
+    copy(line,"IDLE SWITCHES: ",72);number(n,q.switches);append(line,n,72);logline(line);
+}
 static void execute(void){
     char echo[LINE_CAP];copy(echo,"> ",LINE_CAP);append(echo,cmd,LINE_CAP);logline(echo);
     if(eq(cmd,"formatram")||eq(cmd,"confirmram")||eq(cmd,"cancelram")||eq(cmd,"ramfile")||eq(cmd,"ramcheck"))format_command(cmd);
@@ -666,7 +685,8 @@ static void execute(void){
     else if(eq(cmd,"theme ocean"))theme_select(2);
     else if(eq(cmd,"theme sunset"))theme_select(3);
     else if(eq(cmd,"theme graphite"))theme_select(4);
-    else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");logline("RAMNEW RAMEDIT RAMREAD RAMDEL RAMLIST / F9; F10 THEMES");}
+    else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");logline("RAMNEW RAMEDIT RAMREAD RAMDEL RAMLIST RAMSAVE RAMRESTORE");}
+    else if(eq(cmd,"idleinfo"))idle_info();
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
     else if(eq(cmd,"mem"))memory_info();
     else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
@@ -729,7 +749,7 @@ static void scan(u8 k){
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.15\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.16\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -755,6 +775,8 @@ void kernel_main(const BootInfo *info){
     }else if(pref.state==SETTINGS_EMPTY)logline("SETTINGS LAB: EMPTY");
     else if(pref.state==SETTINGS_INVALID)logline("SETTINGS LAB: INVALID / SESSION ONLY");
     else logline("SETTINGS LAB: DISABLED OR ABSENT");
+    archive_init();ArchiveStatus ar=archive_status();
+    logline(ar.state==ARCHIVE_READY?"VM ARCHIVE: READY":ar.state==ARCHIVE_EMPTY?"VM ARCHIVE: EMPTY":ar.state==ARCHIVE_INVALID?"VM ARCHIVE: INVALID":"VM ARCHIVE: DISABLED OR ABSENT");
     diagnostic_line("USB STAGE: ",usb_stage());
     for(unsigned i=0;i<drives;i++)fat_mount(i,&volumes[i]);
     if(drives)serial("SPARROW: BLOCK DRIVERS READY\n");
@@ -778,14 +800,15 @@ void kernel_main(const BootInfo *info){
         for(;;)__asm__ volatile("cli; hlt");
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
-    logline("SPARROW OS 0.15 / NATIVE X86-64");
+    scheduler_workers(0);serial("SPARROW: DEMO WORKERS OFF BY DEFAULT / HLT IDLE\n");
+    logline("SPARROW OS 0.16 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){
-        u8 s=inb(0x64);if((s&1)&&!(s&32))scan(inb(0x60));else if((s&1)&&(s&32))(void)inb(0x60);
-        if(inb(0x3fd)&1)keychar((char)inb(0x3f8));
+        for(unsigned j=0;j<32;j++){u8 s=inb(0x64);if(!(s&1))break;u8 k=inb(0x60);if(!(s&32))scan(k);}
+        for(unsigned j=0;j<32&&(inb(0x3fd)&1);j++)keychar((char)inb(0x3f8));
         if(view==3&&scheduler_stats().ticks-last_tasks_draw>=50)draw_tasks();
         if(view==4&&user_bg_enabled()&&scheduler_stats().ticks-last_users_draw>=50)draw_users();
-        __asm__ volatile("pause");
+        __asm__ volatile("hlt":::"memory");idle_wakes++;
     }
 }
