@@ -6,7 +6,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 lab=pathlib.Path(os.environ['SETTINGS_LAB_IMAGE']).resolve()
-normal=r/'build/SparrowOS-0.18.img'
+normal=r/'build/SparrowOS-0.19.img'
 def read_obj(p,timeout=10):
     data=b'';end=time.monotonic()+timeout
     while time.monotonic()<end:
@@ -66,7 +66,9 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
                     if command.startswith('@editor:'):
                         start=len(serial.read_bytes())
                         for c in command[8:]:
-                            key(p,'spc' if c==' ' else 'ret' if c=='~' else c)
+                            shifted={'(': '9', ')':'0', '{':'bracket_left', '}':'bracket_right', '+':'equal', '*':'8'}
+                            if c in shifted:key(p,'shift',shifted[c])
+                            else:key(p,{' ':'spc','~':'ret',';':'semicolon','=':'equal','-':'minus'}.get(c,c))
                         key(p,'ctrl','s')
                     else:
                         key(p,'f2');start=len(serial.read_bytes())
@@ -85,6 +87,20 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
                 (r/'build'/('serial-settings-'+label+'.log')).write_bytes(serial.read_bytes())
             finally:
                 if p.poll() is None:p.terminate();p.wait(10)
+    if os.environ.get('COMPILER_VM_ONLY')=='1':
+        run('compiler-save',lab,b'SETTINGS LAB: EMPTY',actions=[
+            ('formatram',b'RAM FORMAT PLAN:'),('confirmram',b'RAM FORMAT: PASS'),
+            ('editnew app.c',b'EDITOR NEW: PASS'),('@editor:int main(){return 2*21;}',b'EDITOR SAVE: PASS'),
+            ('build app.c app.spx',b'BUILD: PASS'),('runspx app.c app.spx',b'SPX RUN: PASS / RESULT: 42'),
+            ('ramsave',b'VM ARCHIVE SAVE: PASS')])
+        saved=fixture.read_bytes()
+        assert saved[:16*512]==original[:16*512] and saved[81*512:]==original[81*512:]
+        run('compiler-restore',lab,b'SETTINGS LAB: EMPTY',actions=[
+            ('ramrestore',b'VM ARCHIVE RESTORE: PASS'),
+            ('runspx app.c app.spx',b'SPX RUN: PASS / RESULT: 42')])
+        assert fixture.read_bytes()==saved and all(digest(p)==h for p,h in before.items())
+        print('PASS: native editor/compiler created source and SPX, real result 42, after reboot exact saved package ran again; boot unchanged')
+        raise SystemExit(0)
     if os.environ.get('EDITOR_VM_ONLY')=='1':
         run('editor-save',lab,b'SETTINGS LAB: EMPTY',actions=[
             ('formatram',b'RAM FORMAT PLAN:'),('confirmram',b'RAM FORMAT: PASS'),

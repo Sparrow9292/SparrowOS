@@ -18,11 +18,13 @@
 #include "archive.h"
 #include "service.h"
 #include "editor.h"
+#include "compiler.h"
 
 static BootInfo hw;
 static unsigned view=0, shift_down=0, e0=0, theme=0, ctrl_down=0;
 static unsigned editor_top,editor_left;
 static char editor_notice[72];
+static u8 compiler_source[COMPILER_SOURCE_MAX],compiler_output[COMPILER_FILE_MAX],compiler_saved[COMPILER_FILE_MAX];
 static char file_result[72],file_preview[72];
 static u8 file_buffer[RAM_FILE_BYTES];
 static int memory_ok,break_ok,gdt_ok,vm_ok,ist_ok,sched_ok,user_ok;
@@ -703,12 +705,61 @@ static void draw_editor(void){
     copy(line,"LINE ",72);number(n,q.line+1);append(line,n,72);append(line,"  COL ",72);number(n,q.column+1);append(line,n,72);
     append(line,"  BYTES ",72);number(n,q.length);append(line,n,72);append(line," / 4096",72);text(m+16,h-112,line,1,ink);
     text(m+16,h-92,editor_notice[0]?editor_notice:"CTRL+S SAVE | CTRL+Q CLOSE (CLEAN) | F2 TERMINAL",1,teal);
-    text(m+16,h-72,"RAM ONLY. VM LAB: RAMSAVE PERSISTS SNAPSHOT. NO COMPILER YET.",1,muted);
+    text(m+16,h-72,"F2: BUILD SOURCE.C OUTPUT.SPX / RUNSPX SOURCE.C OUTPUT.SPX",1,muted);
 }
 static void editor_message(const char*s){copy(editor_notice,s,72);logline(s);}
 static void editor_action(char c){
     if(c=='s')editor_message(editor_save()?"EDITOR SAVE: PASS":"EDITOR SAVE: DENIED / CONFLICT OR FORMAT");
     else if(c=='q'){if(editor_close(0)){editor_message("EDITOR CLOSED");view=8;}else editor_message("EDITOR CLOSE: DENIED / UNSAVED");}
+}
+
+
+static int ends_with(const char*s,const char*suf){
+    unsigned n=0,m=0;while(s[n])n++;while(suf[m])m++;
+    return n>=m&&eq(s+n-m,suf);
+}
+static int two_names(const char*s,char a[13],char b[13]){
+    unsigned i=0;while(*s&&*s!=' '){if(i==12)return 0;a[i++]=*s++;}
+    a[i]=0;if(!i||*s!=' ')return 0;
+    while(*s==' ')s++;
+    i=0;while(*s&&*s!=' '){if(i==12)return 0;b[i++]=*s++;}
+    b[i]=0;return i&&!*s;
+}
+static void compiler_notice(const char*s){editor_message(s);if(editor_status().open)view=11;}
+static void compiler_command(const char*c){
+    char src[13],dst[13],line[72],n[24];usize len=0,stored=0;
+    int run=starts(c,"runspx "),replace=starts(c,"rebuild ");
+    const char*args=c+(run?7:replace?8:6);
+    if(!two_names(args,src,dst)||!ends_with(src,".c")||!ends_with(dst,".spx")||
+       editor_status().dirty||ram_status().state==RAM_PLANNED||!ram_file_read(src,compiler_source,sizeof(compiler_source),&len)){
+        compiler_notice("COMPILER: DENIED / SAVED .C AND .SPX NAMES REQUIRED");return;
+    }
+    CompileResult r;
+    if(!compiler_build(compiler_source,len,compiler_output,sizeof(compiler_output),&r)){
+        copy(line,"COMPILE: ERROR AT BYTE ",72);number(n,r.error);append(line,n,72);compiler_notice(line);return;
+    }
+    if(run){
+        if(!ram_file_read(dst,compiler_saved,sizeof(compiler_saved),&stored)||stored!=r.length){
+            compiler_notice("RUNSPX: DENIED / BUILD MATCHING SOURCE FIRST");return;
+        }
+        for(unsigned i=0;i<stored;i++)if(compiler_saved[i]!=compiler_output[i]){
+            compiler_notice("RUNSPX: DENIED / BUILD MATCHING SOURCE FIRST");return;
+        }
+        if(!user_app_compiled(compiler_saved,stored,dst,r.expected)){compiler_notice("SPX RUN: FAILED OR BUSY");return;}
+        AppStats a=user_app_stats();
+        copy(line,"SPX RUN: PASS / RESULT: ",72);number(n,a.last_status);append(line,n,72);compiler_notice(line);
+        return;
+    }
+    if(replace){
+        AppImage old;
+        if(!ram_file_read(dst,compiler_saved,sizeof(compiler_saved),&stored)||!app_parse(compiler_saved,stored,&old)){
+            compiler_notice("REBUILD: DENIED / EXISTING VALID SPX REQUIRED");return;
+        }
+    }
+    if(!ram_file_write(dst,compiler_output,r.length,replace)){
+        compiler_notice("BUILD: DENIED / EXISTS OR VOLUME FULL");return;
+    }
+    copy(line,"BUILD: PASS / SPX BYTES: ",72);number(n,r.length);append(line,n,72);compiler_notice(line);
 }
 
 static void draw(void){
@@ -729,7 +780,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.18  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.19  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK","F11 TASKS+","F12 EDITOR"};
     for(unsigned i=0;i<12;i++){int tw=(w-2*m)/12;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -818,6 +869,7 @@ static void execute(void){
         else editor_message("EDITOR OPEN: DENIED / UNSAVED OR INVALID FILE");
     }
     else if(eq(cmd,"editsave"))editor_action('s');
+    else if(starts(cmd,"build ")||starts(cmd,"rebuild ")||starts(cmd,"runspx "))compiler_command(cmd);
     else if(eq(cmd,"editdiscard")){editor_message(editor_close(1)?"EDITOR DISCARDED":"EDITOR NOT OPEN");}
     else if(eq(cmd,"idleinfo"))idle_info();
     else if(eq(cmd,"svcindex"))service_command('i');
@@ -914,7 +966,7 @@ static void scan(u8 k){
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.18\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.19\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -966,7 +1018,7 @@ void kernel_main(const BootInfo *info){
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
     scheduler_workers(0);serial("SPARROW: DEMO WORKERS OFF BY DEFAULT / HLT IDLE\n");
-    logline("SPARROW OS 0.18 / NATIVE X86-64");
+    logline("SPARROW OS 0.19 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){

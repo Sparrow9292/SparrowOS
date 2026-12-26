@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.18.vdi' if disk_format=='vdi' else 'SparrowOS-0.18.img')
+disk=r/'build'/('SparrowOS-0.19.vdi' if disk_format=='vdi' else 'SparrowOS-0.19.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -58,12 +58,12 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
         args+=['-device','usb-ehci,id=ehci','-device','usb-storage,drive=bootdisk,bus=ehci.0,port=1,bootindex=1,removable=on']
     else:
         args+=['-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
-               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.18.img"}',
+               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.19.img"}',
                '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
-               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.18.img"}',
+               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.19.img"}',
                '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST',
                '-device','usb-ehci,id=ehci',
-               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.18.img"}',
+               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.19.img"}',
                '-device','usb-storage,drive=usbdrive,bus=ehci.0,port=1,removable=on']
     args+=['-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
@@ -395,6 +395,41 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             ram_command('editdiscard',b'EDITOR DISCARDED')
             ram_command('ramread code.c',b'int Answer = 43;.// test')
             print('PASS: F12 native editor saved actual multiline mixed-case source, navigation changed 42 to 43, reread exact bytes; dirty close and new file denied, explicit discard retained saved text',flush=True)
+            # Source written inside Sparrow Editor, compiled inside kernel,
+            # read back from RAM as SPX and executed through existing CPL3 ABI.
+            ram_command('editnew calc2.c',b'EDITOR NEW: PASS')
+            type_text(proc,'int main');key(proc,'shift','9');key(proc,'shift','0');key(proc,'shift','bracket_left');key(proc,'ret')
+            type_text(proc,'int a');key(proc,'equal');type_text(proc,'12');key(proc,'semicolon');key(proc,'ret')
+            type_text(proc,'int b');key(proc,'equal');type_text(proc,'30');key(proc,'semicolon');key(proc,'ret')
+            type_text(proc,'return a');key(proc,'shift','equal');type_text(proc,'b');key(proc,'semicolon');key(proc,'ret');key(proc,'shift','bracket_right')
+            start=len(serial.read_bytes());key(proc,'ctrl','s')
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                if b'EDITOR SAVE: PASS' in serial.read_bytes()[start:]:break
+                time.sleep(.15)
+            else:raise RuntimeError('Compiler source save missing')
+            ram_command('build calc2.c calc2.spx',b'BUILD: PASS / SPX BYTES:','compiler-built')
+            ram_command('runspx calc2.c calc2.spx',b'SPX RUN: PASS / RESULT: 42','compiler-run42')
+            ram_command('build calc2.c calc2.spx',b'BUILD: DENIED')
+            ram_command('edit calc2.c',b'EDITOR OPEN: PASS')
+            key(proc,'down');key(proc,'end');key(proc,'left');key(proc,'backspace');key(proc,'3')
+            start=len(serial.read_bytes());key(proc,'ctrl','s')
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                if b'EDITOR SAVE: PASS' in serial.read_bytes()[start:]:break
+                time.sleep(.15)
+            else:raise RuntimeError('Updated source save missing')
+            ram_command('runspx calc2.c calc2.spx',b'RUNSPX: DENIED / BUILD MATCHING SOURCE FIRST')
+            ram_command('rebuild calc2.c calc2.spx',b'BUILD: PASS')
+            ram_command('runspx calc2.c calc2.spx',b'SPX RUN: PASS / RESULT: 43','compiler-run43')
+            ram_command('ramnew bad.c nonsense',b'RAM CREATE: PASS')
+            ram_command('build bad.c bad.spx',b'COMPILE: ERROR AT BYTE')
+            ram_command('ramnew fake.spx text',b'RAM CREATE: PASS')
+            ram_command('runspx calc2.c fake.spx',b'RUNSPX: DENIED')
+            ram_command('procs',b'PROCESSES CREATED: 292')
+            wait_text(proc,serial,b'PROCESSES REAPED: 292',10)
+            ram_command('mem',b'LIVE ALLOCATIONS: 6')
+            print('PASS: native editor source compiled into separate SPX1 RAM file, ran actual CPL3 result 42; edited source denied stale binary, explicit rebuild ran 43, duplicate and malformed/fake package refused, both job spaces reaped',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

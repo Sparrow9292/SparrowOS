@@ -1,0 +1,54 @@
+Sparrow OS 0.19 — Developer Preview, 2026-12-26
+Original freestanding x86-64 PE EFI; no other OS runtime.
+Independent clean build reproduced EFI, RAW boot/data and SPX; lab clean rebuild reproduced lab image. VDI compared equal to RAW. SHA-256 unchanged after tests.
+Host UBSan checks PASS: memory allocator, SPX parser, FAT reader, disk registry, USB protocol, RAM CRUD/formatter, settings records, file snapshot, service, editor and compiler. Compiler deterministic native SPX header/CRC, variable assignment, precedence, u32 wrap, comments, truncation, invalid syntax, depth, range, capacity and uninitialized references.
+QEMU/OVMF x86-64 normal smoke PASS: qemu64 256 MiB RAW and Nehalem 512 MiB VDI. Prior regressions plus actual code authored in Sparrow Editor, compiled to separate SPX1 RAM file, executed in isolated CPL3 with result 42. Edit source, stale package rejected, explicit rebuild ran with result 43, duplicate output, malformed source and fake package rejected. 292 dynamic jobs created/reaped, physical allocation baseline 6, no timeout/fault for compiler output. Both full tests passed.
+Separate VM-only focused compiler persistence test: two fresh QEMU starts using disposable synthetic settings disk. Source app.c authored and compiled to app.spx inside Sparrow OS; actual result 42, snapshot saved, new VM restored exact package and source and ran again with result 42. Boot image unchanged. Previous 9-start settings corruption trials completed for 0.17 and editor-specific persistence for 0.18; this release has host rollback regression and compiler persistence focus.
+Limitations: limited C-like subset, u32 modular arithmetic; no general C, loops, arbitrary binary execution or external toolchain, no real physical disk writes, account authentication, Office or browser. Screenshots are actual VM captures.
+
+--- RAW / qemu64 ---
+PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
+PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
+PASS: live kernel accepts keyboard input and computes 12+30=42
+PASS: keyboard scan-code path changes system view
+PASS: idle shell HLT wakeups advance, worker work and context switches stay unchanged; demo workers off by default
+PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
+PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces
+PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session
+PASS: 276 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts
+PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued
+PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and two CPL0 workers share one timer; background stop reclaims memory
+PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces
+PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped
+PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed
+PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression
+PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10
+PASS: F11 task manager, protected and stale PID rejected, ready PID terminated and reaped; on-demand index allocated one page, active client blocked timeout and stop, release-idle reclaimed page, restart and explicit stop verified
+PASS: F12 native editor saved actual multiline mixed-case source, navigation changed 42 to 43, reread exact bytes; dirty close and new file denied, explicit discard retained saved text
+PASS: native editor source compiled into separate SPX1 RAM file, ran actual CPL3 result 42; edited source denied stale binary, explicit rebuild ran 43, duplicate and malformed/fake package refused, both job spaces reaped
+PASS: deliberate invalid opcode caught; diagnostic panic screen, no reboot
+
+--- VDI / Nehalem ---
+PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
+PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
+PASS: live kernel accepts keyboard input and computes 12+30=42
+PASS: keyboard scan-code path changes system view
+PASS: idle shell HLT wakeups advance, worker work and context switches stay unchanged; demo workers off by default
+PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
+PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces
+PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session
+PASS: 276 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts
+PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued
+PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and two CPL0 workers share one timer; background stop reclaims memory
+PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces
+PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped
+PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed
+PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression
+PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10
+PASS: F11 task manager, protected and stale PID rejected, ready PID terminated and reaped; on-demand index allocated one page, active client blocked timeout and stop, release-idle reclaimed page, restart and explicit stop verified
+PASS: F12 native editor saved actual multiline mixed-case source, navigation changed 42 to 43, reread exact bytes; dirty close and new file denied, explicit discard retained saved text
+PASS: native editor source compiled into separate SPX1 RAM file, ran actual CPL3 result 42; edited source denied stale binary, explicit rebuild ran 43, duplicate and malformed/fake package refused, both job spaces reaped
+PASS: deliberate general protection fault with hardware error code caught; diagnostic panic screen, no reboot
+
+--- COMPILER PERSISTENCE VM LAB ---
+PASS: native editor/compiler created source and SPX, real result 42, after reboot exact saved package ran again; boot unchanged

@@ -410,6 +410,14 @@ int user_app_disk(const u8 *file,usize length,unsigned transport){
     int ok=app_run_blob(file,length,transport==DISK_USB?"USBAPP.SPX":transport==DISK_NVME?"NVMEAPP.SPX":"DISKAPP.SPX",0)&&output_is(transport==DISK_USB?"LOADED FROM USB MEDIA":transport==DISK_NVME?"LOADED FROM NVME SSD":"LOADED FROM SATA DISK");
     irq_restore(irq);return ok;
 }
+/* Only called after kernel compiler output matches a fresh compilation.
+ * Check actual exit value and ensure it was neither timeout nor fault. */
+int user_app_compiled(const u8 *file,usize length,const char *name,u32 expected){
+    if(!name||!scheduler_stats().ticks)return 0;
+    u64 irq=irq_save(),fault=app_faults,timeout=app_timeouts,bad=app_bad_pointers;
+    int ok=app_run_blob(file,length,name,expected)&&app_faults==fault&&app_timeouts==timeout&&app_bad_pointers==bad;
+    irq_restore(irq);return ok;
+}
 /* Real in-kernel format rejection tests before any allocation or execution. */
 int user_app_selftest(void){
     if(!ready||active||live||bg_enabled)return 0;
