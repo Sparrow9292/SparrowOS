@@ -256,3 +256,36 @@ int vm_user_read_marker(const UserSpace*space,u64*value){
     *value=*(volatile const u64*)ALIAS;
     return unmap_page(ALIAS);
 }
+
+/* One supervisor-only W/NX service page, adjacent to the existing supervisor
+ * scratch path. Private CPL3 roots share only supervisor entries. */
+#define SERVICE_VA (ALIAS+4096ULL)
+static u64 service_pa;
+void *vm_service_alloc(void){
+    u64 flags;__asm__ volatile("pushfq; pop %0; cli":"=r"(flags)::"memory");
+    void *result=0;
+    if(!service_pa&&vm_registers_verify()&&leaf(SERVICE_VA,0)&&!(*leaf(SERVICE_VA,0)&P)){
+        u64 pa=phys_alloc(1);
+        if(pa){
+            if(map_page(SERVICE_VA,pa,W|NX)){
+                volatile u8*p=(volatile u8*)SERVICE_VA;for(unsigned i=0;i<4096;i++)p[i]=0;
+                service_pa=pa;result=(void*)SERVICE_VA;
+            }else (void)phys_free(pa,1);
+        }
+    }
+    if(flags&(1ULL<<9))__asm__ volatile("sti":::"memory");
+    return result;
+}
+int vm_service_free(void *address){
+    u64 flags;__asm__ volatile("pushfq; pop %0; cli":"=r"(flags)::"memory");
+    int ok=0;
+    if((u64)address==SERVICE_VA&&service_pa&&vm_registers_verify()){
+        u64 *e=leaf(SERVICE_VA,0);
+        if(e&&(*e&P)&&(*e&ADDR)==service_pa){
+            volatile u8*p=(volatile u8*)SERVICE_VA;for(unsigned i=0;i<4096;i++)p[i]=0;
+            if(unmap_page(SERVICE_VA)&&phys_free(service_pa,1)){service_pa=0;ok=1;}
+        }
+    }
+    if(flags&(1ULL<<9))__asm__ volatile("sti":::"memory");
+    return ok;
+}

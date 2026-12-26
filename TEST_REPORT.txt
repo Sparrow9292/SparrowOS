@@ -1,9 +1,10 @@
-Sparrow OS 0.16 — Developer Preview, 2026-12-26
+Sparrow OS 0.17 — Developer Preview, 2026-12-26
 Original freestanding x86-64 PE EFI; no other OS runtime.
-Independent clean default build reproduced EFI, RAW boot/data images, SPX packages; lab clean rebuild reproduced lab boot image. VDI compared equal to RAW. SHA-256 unchanged after the VM tests. Ordinary SATA object contains no sata_settings_* or sata_archive_* symbols.
-Host UBSan checks PASS: memory allocator, SPX parser, FAT reader, disk registry, USB protocol, RAM CRUD/formatter, settings records, file snapshot. File snapshot tests include 4096-byte binary, zero-length file, restart, nonempty restore refusal, replacement, interrupted bank commit, prior bank preserved and corrupt pair failure.
-QEMU/OVMF x86-64 normal smoke PASS: qemu64 256 MiB RAW and Nehalem 512 MiB VDI. Both retain all previous tests (289 dynamic jobs, reading external devices, RAM storage, five themes). Idle HLT wakeups advance while demo worker counts and context switches stay unchanged in both tests. Explicit manual resume/pause tests and prior unified scheduler tests pass. No physical-PC CPU/energy measurement; scheduler tick counters are not CPU utilization.
-Separate VM-only settings/archive test: nine fresh starts. Default build refused writing; Ocean saved/restored; two text files saved in a bank, restored after new VM, nonempty restore refused. Edit/delete and second bank committed. Corrupted newest payload falls back to original files; corrupted both refused. Absent/wrong serial/wrong marker refused. No changes outside the permitted lab sectors; boot images unchanged. All screenshots actual VM captures. Lab only; physical writes, real account authorization, general persistent filesystem, Office and automatic application-service management are not implemented.
+Independent clean build reproduced EFI, RAW boot/data and SPX; lab clean rebuild reproduced lab image. VDI compared equal to RAW. SHA-256 unchanged after tests. Ordinary SATA object contains no sata_settings_* or sata_archive_* symbols.
+Host UBSan checks PASS: memory allocator, SPX parser, FAT reader, disk registry, USB protocol, RAM CRUD/formatter, settings records, file snapshot and on-demand service. Service mock verifies no autostart, invalid/format-pending denial, cache hit, lease protects against idle/stop, release timeout and correct restart.
+QEMU/OVMF x86-64 normal smoke PASS: qemu64 256 MiB RAW and Nehalem 512 MiB VDI. Prior regression tests plus new F11 task manager and one-page index service lifecycle. Actual live allocations 6 -> 7 -> 6 -> 7 -> 6; client holds across 3s diagnostic timeout, manual stop denied while held, release -> idle stop, restart, manual stop. Normal timeout 300s; test used 3s. Exact ready PID terminated, protected PID 1 and stale ID rejected, 290 created/reaped, allocation baseline 6. CPU tick/HLT counters are not measured CPU utilization; managed RAM MiB truncated. Network/GPU metrics unavailable. Initial concurrent VM runs had intermittent keyboard input timeout; increased key spacing and reran unchanged binaries, qemu64 full passed and Nehalem standalone full passed. No claim beyond tested configurations.
+Separate VM-only settings/archive nine starts PASS: save/restore, two banks, corruption recovery and default build no hardware write. Images unchanged.
+Roadmap changed per Roman: first practical system for coding, documents and web; third-party browser separately installed, Yandex preferred subject to compatible port / redistribution approval, no own browser. These remain requirements, not implemented features.
 
 --- RAW / qemu64 ---
 PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
@@ -22,6 +23,7 @@ PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packa
 PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed
 PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression
 PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10
+PASS: F11 task manager, protected and stale PID rejected, ready PID terminated and reaped; on-demand index allocated one page, active client blocked timeout and stop, release-idle reclaimed page, restart and explicit stop verified
 PASS: deliberate invalid opcode caught; diagnostic panic screen, no reboot
 
 --- VDI / Nehalem ---
@@ -41,6 +43,7 @@ PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packa
 PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed
 PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression
 PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10
+PASS: F11 task manager, protected and stale PID rejected, ready PID terminated and reaped; on-demand index allocated one page, active client blocked timeout and stop, release-idle reclaimed page, restart and explicit stop verified
 PASS: deliberate general protection fault with hardware error code caught; diagnostic panic screen, no reboot
 
 --- SETTINGS/ARCHIVE VM LAB ---

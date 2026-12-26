@@ -148,6 +148,14 @@ u64 user_stop_next(void){
     if(pid&&!reap(i,1))pid=0;
     irq_restore(irq);return pid;
 }
+/* Only explicit ready diagnostic user jobs; never PID 1/2 or running
+ * background sessions. PID is monotonic, so a stale ID cannot hit a new job. */
+int user_stop_pid(u64 pid){
+    u64 irq=irq_save();int ok=0;
+    if(pid>=3&&!bg_enabled&&!active&&!broken)for(unsigned i=2;i<USER_PROCESS_COUNT;i++)
+        if(p[i].pid==pid){ok=reap(i,1);break;}
+    irq_restore(irq);return ok;
+}
 static int same_usage(PhysStats ph,VmStats vm){
     PhysStats now=phys_stats();VmStats v=vm_stats();
     return now.free_pages==ph.free_pages&&now.live_allocations==ph.live_allocations&&v.tables==vm.tables&&v.mapped_pages==vm.mapped_pages;

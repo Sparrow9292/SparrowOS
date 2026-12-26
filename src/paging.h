@@ -19,4 +19,6 @@ int vm_user_copy_data(const UserSpace *space,u64 addr,usize n,usize limit,u8 *de
 int vm_user_destroy(UserSpace *space);
 int vm_user_read_marker(const UserSpace *space,u64 *value);
 
+void *vm_service_alloc(void);
+int vm_service_free(void *address);
 #endif

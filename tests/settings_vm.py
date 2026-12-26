@@ -6,7 +6,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 lab=pathlib.Path(os.environ['SETTINGS_LAB_IMAGE']).resolve()
-normal=r/'build/SparrowOS-0.16.img'
+normal=r/'build/SparrowOS-0.17.img'
 def read_obj(p,timeout=10):
     data=b'';end=time.monotonic()+timeout
     while time.monotonic()<end:

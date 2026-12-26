@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.16.vdi' if disk_format=='vdi' else 'SparrowOS-0.16.img')
+disk=r/'build'/('SparrowOS-0.17.vdi' if disk_format=='vdi' else 'SparrowOS-0.17.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -36,7 +36,7 @@ def wait_text(proc,serial,marker,timeout):
     raise RuntimeError(f'No {marker!r}; serial tail={data[-1000:]!r}')
 def key(proc,*keys):
     qmp(proc,{'execute':'send-key','arguments':{'keys':[{'type':'qcode','data':k} for k in keys],'hold-time':30}})
-    time.sleep(.07)
+    time.sleep(.11)
 def type_text(proc,s):
     for c in s:
         if c==' ':key(proc,'spc')
@@ -58,12 +58,12 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
         args+=['-device','usb-ehci,id=ehci','-device','usb-storage,drive=bootdisk,bus=ehci.0,port=1,bootindex=1,removable=on']
     else:
         args+=['-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
-               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.16.img"}',
+               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.17.img"}',
                '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
-               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.16.img"}',
+               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.17.img"}',
                '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST',
                '-device','usb-ehci,id=ehci',
-               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.16.img"}',
+               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.17.img"}',
                '-device','usb-storage,drive=usbdrive,bus=ehci.0,port=1,removable=on']
     args+=['-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
@@ -288,7 +288,7 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
                 while time.monotonic()<deadline:
                     if marker in serial.read_bytes()[before:]:break
                     time.sleep(.15)
-                else:raise RuntimeError(f'No fresh RAM marker {marker!r}')
+                else:raise RuntimeError(f'No fresh RAM marker {marker!r}; serial={serial.read_bytes()[before:][-1000:]!r}')
                 time.sleep(.4)
                 if screenshot:qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build'/f'{screenshot}.ppm')}})
             ram_command('confirmram',b'RAM FORMAT: DENIED OR FAILED')
@@ -332,6 +332,44 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
                     qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/files-light.ppm')}})
                     key(proc,'f10')
             print('PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10',flush=True)
+            # New native task manager: exact ready PID termination and
+            # protected diagnostic PID rejection; service page lifecycle.
+            key(proc,'f11');wait_text(proc,serial,b'VIEW 10',15)
+            ram_command('svcstat',b'SERVICE STATE: STOPPED','manager-idle')
+            assert b'SERVICE LIVE ALLOCATIONS: 6' in serial.read_bytes()
+            ram_command('svctime 3',b'SERVICE TIMEOUT: PASS')
+            ram_command('svcindex',b'SERVICE INDEX: PASS','manager-ready')
+            assert b'SERVICE FILES: 1 / BYTES: 12' in serial.read_bytes() and b'SERVICE LIVE ALLOCATIONS: 7' in serial.read_bytes()
+            ram_command('svchold',b'SERVICE HOLD: PASS','manager-held')
+            time.sleep(3.8)
+            ram_command('svcstat',b'SERVICE STATE: HELD')
+            ram_command('svcstop',b'SERVICE: DENIED OR FAILED')
+            ram_command('svcrelease',b'SERVICE RELEASE: PASS')
+            time.sleep(3.8)
+            ram_command('svcstat',b'SERVICE STATE: STOPPED','manager-auto-stopped')
+            assert b'SERVICE STARTS: 1 / STOPS: 1' in serial.read_bytes()
+            ram_command('svcindex',b'SERVICE INDEX: PASS','manager-restarted')
+            assert b'SERVICE STARTS: 2 / STOPS: 1' in serial.read_bytes()
+            ram_command('svcstop',b'SERVICE STOP: PASS')
+            assert b'SERVICE STARTS: 2 / STOPS: 2' in serial.read_bytes()
+            ram_command('svcstat',b'SERVICE LIVE ALLOCATIONS: 6')
+            ram_command('killpid 1',b'PID TERMINATION: DENIED')
+            key(proc,'f5');before=len(serial.read_bytes());key(proc,'n')
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                match=re.search(rb'CREATED PID: ([0-9]+)',serial.read_bytes()[before:])
+                if match:break
+                time.sleep(.15)
+            else:raise RuntimeError('No new ready PID')
+            pid=int(match.group(1));assert pid>=3
+            key(proc,'f11');time.sleep(.4)
+            qmp(proc,{'execute':'screendump','arguments':{'filename':str(r/'build/manager-pid.ppm')}})
+            ram_command(f'killpid {pid}',b'PID TERMINATED: PASS','manager-terminated')
+            ram_command(f'killpid {pid}',b'PID TERMINATION: DENIED')
+            ram_command('procs',b'PROCESSES CREATED: 290')
+            wait_text(proc,serial,b'PROCESSES REAPED: 290',10)
+            ram_command('mem',b'LIVE ALLOCATIONS: 6')
+            print('PASS: F11 task manager, protected and stale PID rejected, ready PID terminated and reaped; on-demand index allocated one page, active client blocked timeout and stop, release-idle reclaimed page, restart and explicit stop verified',flush=True)
             key(proc,'f2')
             gp=os.environ.get('TEST_FAULT','ud')=='gp'
             type_text(proc,'gpfaulttest\n' if gp else 'faulttest\n')

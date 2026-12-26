@@ -15,13 +15,15 @@
 #include "ramformat.h"
 #include "settings.h"
 #include "archive.h"
+#include "service.h"
 
 static BootInfo hw;
 static unsigned view=0, shift_down=0, e0=0, theme=0;
 static char file_result[72],file_preview[72];
 static u8 file_buffer[RAM_FILE_BYTES];
 static int memory_ok,break_ok,gdt_ok,vm_ok,ist_ok,sched_ok,user_ok;
-static u64 last_tasks_draw,last_users_draw,idle_wakes;
+static u64 last_tasks_draw,last_users_draw,last_manager_draw,idle_wakes;
+static char manager_result[72];
 static FatVolume volumes[DISK_MAX];
 static unsigned selected_disk;
 static int disk_test_ok,disk_app_ok;
@@ -584,6 +586,58 @@ static int file_command(const char*c){
     logline(file_result);if(op==3&&ok)logline(file_preview);view=8;return 1;
 }
 
+
+static void service_report(void){
+    ServiceStatus q=service_status(scheduler_stats().ticks);PhysStats p=phys_stats();char line[72],n[24];
+    copy(line,"SERVICE STATE: ",72);append(line,q.state==SVC_STOPPED?"STOPPED":q.state==SVC_READY?"READY":q.state==SVC_HELD?"HELD":"ERROR",72);logline(line);
+    copy(line,"SERVICE STARTS: ",72);number(n,q.starts);append(line,n,72);append(line," / STOPS: ",72);number(n,q.stops);append(line,n,72);logline(line);
+    copy(line,"SERVICE FILES: ",72);number(n,q.files);append(line,n,72);append(line," / BYTES: ",72);number(n,q.bytes);append(line,n,72);logline(line);
+    copy(line,"SERVICE CLIENTS: ",72);number(n,q.clients);append(line,n,72);append(line," / REQUESTS: ",72);number(n,q.requests);append(line,n,72);logline(line);
+    copy(line,"SERVICE LIVE ALLOCATIONS: ",72);number(n,p.live_allocations);append(line,n,72);logline(line);
+}
+static void service_command(char c){
+    u64 t=scheduler_stats().ticks;int ok=0;
+    if(!user_bg_enabled()){
+        if(c=='i')ok=service_index(t);
+        else if(c=='h')ok=service_hold(t);
+        else if(c=='r')ok=service_release(t);
+        else if(c=='s')ok=service_stop();
+    }
+    const char*msg=!ok?"SERVICE: DENIED OR FAILED":c=='i'?"SERVICE INDEX: PASS":c=='h'?"SERVICE HOLD: PASS":c=='r'?"SERVICE RELEASE: PASS":"SERVICE STOP: PASS";
+    copy(manager_result,msg,72);logline(msg);service_report();view=10;
+}
+static void draw_manager(void){
+    int w=hw.width,h=hw.height,m=w<800?16:32,y=w<800?78:94,cw=(w-2*m-48)/3;
+    ScheduleStats q=scheduler_stats();last_manager_draw=q.ticks;
+    PhysStats p=phys_stats();UserStats u=user_stats();ServiceStatus v=service_status(q.ticks);
+    u64 reads=0,errors=0;for(unsigned i=0;i<disk_count();i++){DiskInfo d=disk_info(i);reads+=d.reads;errors+=d.errors;}
+    char line[72],n[24],val[24];
+    box(m,y-4,w-2*m,h-y-54,panel);
+    dot_text(m+16,y+14,"TASK MANAGER",5,teal);
+    text(m+16,y+55,"LIVE KERNEL COUNTERS / PID CONTROL / ON-DEMAND SERVICES",1,muted);
+    number(val,(p.total_pages-p.free_pages)/256);card(m+16,y+77,cw,84,"MANAGED RAM USED / MIB",val,"PHYSICAL ALLOCATOR");
+    number(val,u.live);card(m+24+cw,y+77,cw,84,"LIVE DYNAMIC JOBS",val,"CPL3 DIAGNOSTICS");
+    number(val,reads);card(m+32+2*cw,y+77,cw,84,"BLOCK SECTOR READS",val,"REGISTERED DEVICES");
+    int yy=y+177;
+    copy(line,"TIMER TICKS: ",72);number(n,q.ticks);append(line,n,72);append(line,"   HLT WAKEUPS: ",72);number(n,idle_wakes);append(line,n,72);text(m+16,yy,line,1,ink);
+    copy(line,"CONTEXT SWITCHES: ",72);number(n,q.switches);append(line,n,72);append(line,q.enabled?"   DEMO WORKERS ON":"   DEMO WORKERS OFF",72);text(m+16,yy+22,line,1,muted);
+    copy(line,"FREE PAGES: ",72);number(n,p.free_pages);append(line,n,72);append(line,"   ALLOCATIONS: ",72);number(n,p.live_allocations);append(line,n,72);text(m+16,yy+44,line,1,muted);
+    copy(line,"BLOCK ERRORS: ",72);number(n,errors);append(line,n,72);append(line,"   NETWORK / GPU LOAD: NOT AVAILABLE",72);text(m+16,yy+66,line,1,muted);
+    box(m+16,yy+87,w-2*m-32,76,0x102337);
+    text(m+28,yy+97,"DYNAMIC PROCESS IDS / F5 PROCESS LAB / F2 KILLPID N",1,teal);
+    copy(line,"PID: ",72);unsigned any=0;for(unsigned i=0;i<6;i++)if(u.pid[i]){number(n,u.pid[i]);append(line,n,72);append(line,"  ",72);any=1;}
+    if(!any)append(line,"NONE",72);
+    text(m+28,yy+124,line,1,ink);
+    box(m+16,yy+176,w-2*m-32,128,0x102337);
+    const char*state=v.state==SVC_STOPPED?"STOPPED":v.state==SVC_READY?"READY":v.state==SVC_HELD?"HELD / ACTIVE CLIENT":"ERROR";
+    copy(line,"FILE INDEX SERVICE: ",72);append(line,state,72);text(m+28,yy+188,line,2,v.state==SVC_ERROR?0xffaaaa:teal);
+    copy(line,"CACHE PAGES: ",72);append(line,v.state==SVC_READY||v.state==SVC_HELD?"1":"0",72);append(line,"   STARTS: ",72);number(n,v.starts);append(line,n,72);append(line,"   STOPS: ",72);number(n,v.stops);append(line,n,72);text(m+28,yy+219,line,1,ink);
+    copy(line,"FILES: ",72);number(n,v.files);append(line,n,72);append(line,"   BYTES: ",72);number(n,v.bytes);append(line,n,72);append(line,"   IDLE SEC: ",72);number(n,(v.remaining+99)/100);append(line,n,72);text(m+28,yy+242,line,1,muted);
+    text(m+28,yy+267,"I INDEX   H HOLD   R RELEASE   S STOP / F2 SVCTIME SECONDS",1,ink);
+    text(m+16,yy+320,manager_result[0]?manager_result:"NO SERVICE REQUEST / NO AUTOSTART",1,teal);
+    text(m+16,yy+344,"TICKS ARE NOT CPU UTILIZATION. NO ARBITRARY PROCESS TERMINATION.",1,muted);
+}
+
 static void draw(void){
     if(!hw.frame)return;
     int w=hw.width,h=hw.height,small=w<800;
@@ -602,10 +656,10 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.16  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.17  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
-    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK"};
-    for(unsigned i=0;i<10;i++){int tw=(w-2*m)/10;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
+    const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK","F11 TASKS+"};
+    for(unsigned i=0;i<11;i++){int tw=(w-2*m)/11;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
 
     if(view==0){
         dot_text(m+2,y+2,"INDEPENDENT CORE",small?3:4,ink);
@@ -658,7 +712,7 @@ static void draw(void){
         copy(a,"STACK GUARD FAULTS: ",72);number(n,v.guard_faults);append(a,n,72);text(m+16,y+356,a,1,teal);
         text(m+16,y+382,"OWN GDT / IDT / TSS / CR3. ALL MAPPINGS SUPERVISOR.",1,teal);
         text(m+16,y+408,"PIT IRQ0 ACTIVE. OTHER LEGACY IRQS MASKED.",1,muted);
-    }else if(view==3)draw_tasks();else if(view==4)draw_users();else if(view==5)draw_apps();else if(view==6)draw_disks();else if(view==7)draw_format();else if(view==8)draw_files();else draw_appearance();
+    }else if(view==3)draw_tasks();else if(view==4)draw_users();else if(view==5)draw_apps();else if(view==6)draw_disks();else if(view==7)draw_format();else if(view==8)draw_files();else if(view==9)draw_appearance();else draw_manager();
 }
 static int parse_u(const char **s,u64 *n){*n=0;unsigned c=0;while(**s>='0'&&**s<='9'){if(c++>=8)return 0;*n=*n*10+(unsigned)(*(*s)++-'0');}return c!=0;}
 static void calc(const char*s){u64 a,b;char op,out[72],n[24];if(!parse_u(&s,&a)||!*s){logline("USE CALC 12+30");return;}op=*s++;if(!parse_u(&s,&b)||*s){logline("USE CALC 12+30");return;}
@@ -687,6 +741,13 @@ static void execute(void){
     else if(eq(cmd,"theme graphite"))theme_select(4);
     else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");logline("RAMNEW RAMEDIT RAMREAD RAMDEL RAMLIST RAMSAVE RAMRESTORE");}
     else if(eq(cmd,"idleinfo"))idle_info();
+    else if(eq(cmd,"svcindex"))service_command('i');
+    else if(eq(cmd,"svchold"))service_command('h');
+    else if(eq(cmd,"svcrelease"))service_command('r');
+    else if(eq(cmd,"svcstop"))service_command('s');
+    else if(eq(cmd,"svcstat")){service_report();view=10;}
+    else if(starts(cmd,"svctime ")){const char*s=cmd+8;u64 n=0;int ok=parse_u(&s,&n)&&!*s&&n<=600&&service_set_timeout((unsigned)n);logline(ok?"SERVICE TIMEOUT: PASS":"SERVICE TIMEOUT: DENIED");view=10;}
+    else if(starts(cmd,"killpid ")){const char*s=cmd+8;u64 n=0;int ok=parse_u(&s,&n)&&!*s&&user_stop_pid(n);copy(manager_result,ok?"PID TERMINATED: PASS":"PID TERMINATION: DENIED",72);logline(manager_result);view=10;}
     else if(eq(cmd,"info")){char a[72],v[24];copy(a,"CPU: ",72);append(a,vendor,72);logline(a);copy(a,"RAM MB: ",72);number(v,hw.ram_bytes/(1024*1024));append(a,v,72);logline(a);logline("KERNEL BOOTED WITHOUT HOST OS");}
     else if(eq(cmd,"mem"))memory_info();
     else if(eq(cmd,"memtest"))logline(memory_test()?"PAGE ALLOCATOR SELF TEST: PASS":"PAGE ALLOCATOR SELF TEST: FAIL");
@@ -743,13 +804,13 @@ static const char keys[128]={
 static void scan(u8 k){
     if(k==0xe0){e0=1;return;}if(e0){e0=0;return;}
     if(k==42||k==54){shift_down=1;return;}if(k==170||k==182){shift_down=0;return;}if(k&0x80)return;
-    if(k>=59&&k<=68){if(k!=60&&k!=66&&ram_status().state==RAM_PLANNED){ram_cancel();logline("RAM FORMAT: CANCELLED");}view=k-59;draw();serial("VIEW ");uart('0'+view);serial("\n");return;}
-    char c=keys[k];if(view==9&&c>='1'&&c<='5'){theme_select((unsigned)(c-'1'));draw();return;}if(view==6&&(c=='r'||c=='a'||c=='f'||(c>='1'&&c<='4'))){disk_command(c);draw_disks();return;}if(view==5&&(c=='h'||c=='c'||c=='t'||c=='s'||c=='f')){app_command(c);draw_apps();return;}if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u'||c=='b'||c=='x')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';else if(shift_down&&c>='a'&&c<='z')c-=32;else if(shift_down&&c=='-')c='_';if(c)keychar(c);
+    if((k>=59&&k<=68)||k==87){if(k!=60&&k!=66&&ram_status().state==RAM_PLANNED){ram_cancel();logline("RAM FORMAT: CANCELLED");}view=k==87?10:k-59;draw();serial("VIEW ");if(view==10)serial("10");else uart('0'+view);serial("\n");return;}
+    char c=keys[k];if(view==10&&(c=='i'||c=='h'||c=='r'||c=='s')){service_command(c);draw_manager();return;}if(view==9&&c>='1'&&c<='5'){theme_select((unsigned)(c-'1'));draw();return;}if(view==6&&(c=='r'||c=='a'||c=='f'||(c>='1'&&c<='4'))){disk_command(c);draw_disks();return;}if(view==5&&(c=='h'||c=='c'||c=='t'||c=='s'||c=='f')){app_command(c);draw_apps();return;}if(view==3&&c=='p'){ScheduleStats q=scheduler_stats();scheduler_workers(!q.enabled);draw_tasks();serial(q.enabled?"WORKERS PAUSED\n":"WORKERS RESUMED\n");return;}if(view==4&&(c=='n'||c=='r'||c=='s'||c=='t'||c=='u'||c=='b'||c=='x')){process_command(c);draw_users();return;}if(shift_down&&c=='=')c='+';else if(shift_down&&c>='a'&&c<='z')c-=32;else if(shift_down&&c=='-')c='_';if(c)keychar(c);
 }
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.16\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.17\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -801,7 +862,7 @@ void kernel_main(const BootInfo *info){
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
     scheduler_workers(0);serial("SPARROW: DEMO WORKERS OFF BY DEFAULT / HLT IDLE\n");
-    logline("SPARROW OS 0.16 / NATIVE X86-64");
+    logline("SPARROW OS 0.17 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){
@@ -809,6 +870,8 @@ void kernel_main(const BootInfo *info){
         for(unsigned j=0;j<32&&(inb(0x3fd)&1);j++)keychar((char)inb(0x3f8));
         if(view==3&&scheduler_stats().ticks-last_tasks_draw>=50)draw_tasks();
         if(view==4&&user_bg_enabled()&&scheduler_stats().ticks-last_users_draw>=50)draw_users();
+        if(!user_bg_enabled())service_tick(scheduler_stats().ticks);
+        if(view==10&&scheduler_stats().ticks-last_manager_draw>=50)draw_manager();
         __asm__ volatile("hlt":::"memory");idle_wakes++;
     }
 }

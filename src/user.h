@@ -23,6 +23,7 @@ extern volatile unsigned user_background_in_cpu;
 u64 user_spawn(void);
 u64 user_run_next(void);
 u64 user_stop_next(void);
+int user_stop_pid(u64 pid);
 UserStats user_stats(void);
 typedef struct {u64 loaded,finished,rejected,bad_pointers,timeouts,faults,last_pid,last_status,test_passes,last_ticks;int ok;char output[65],name[16];} AppStats;
 int user_app_launch(unsigned index);
