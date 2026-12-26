@@ -5,7 +5,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 disk_format=os.environ.get('DISK_FORMAT','raw')
-disk=r/'build'/('SparrowOS-0.20.vdi' if disk_format=='vdi' else 'SparrowOS-0.20.img')
+disk=r/'build'/('SparrowOS-0.21.vdi' if disk_format=='vdi' else 'SparrowOS-0.21.img')
 ram=os.environ.get('TEST_RAM','256')
 cpu=os.environ.get('TEST_CPU','qemu64')
 firmware=ovmf/'OVMF_CODE_4M.fd';vars_file=ovmf/'OVMF_VARS_4M.fd'
@@ -59,12 +59,12 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
         args+=['-device','usb-ehci,id=ehci','-device','usb-storage,drive=bootdisk,bus=ehci.0,port=1,bootindex=1,removable=on']
     else:
         args+=['-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,rotation_rate=7200,model=SPARROW TEST HDD',
-               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.20.img"}',
+               '-drive',f'if=none,id=datadisk,format=raw,file={r/"build/SparrowMedia-0.21.img"}',
                '-device','ide-hd,drive=datadisk,bus=ide.1,rotation_rate=1,model=SPARROW TEST SSD',
-               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.20.img"}',
+               '-drive',f'if=none,id=nvmedisk,format=raw,file={r/"build/SparrowNvme-0.21.img"}',
                '-device','nvme,drive=nvmedisk,serial=SPARROW-NVME-TEST',
                '-device','usb-ehci,id=ehci',
-               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.20.img"}',
+               '-drive',f'if=none,id=usbdrive,format=raw,file={r/"build/SparrowUsb-0.21.img"}',
                '-device','usb-storage,drive=usbdrive,bus=ehci.0,port=1,removable=on']
     args+=['-snapshot','-display','none','-vga','std','-net','none',
           '-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
@@ -412,6 +412,26 @@ with tempfile.TemporaryDirectory(prefix='sparrow-test-') as tmp:
             key(proc,'ctrl','q')
             ram_command('ramdel imported.c',b'RAM DELETE: PASS')
             print('PASS: native FAT32 nested folders and long names, UTF-8 Cyrillic listing, exact text on SATA/NVMe/USB, traversal and missing files denied, import to RAM and open in native editor, duplicate import denied',flush=True)
+            # Actual writable FAT32 directory hierarchy, external import to
+            # nested path, existing editor and type-safe removal.
+            ram_command('rammkdir /work',b'RAM MKDIR: PASS')
+            ram_command('rammkdir /work/src',b'RAM MKDIR: PASS')
+            ram_command('rammkdir /work/empty',b'RAM MKDIR: PASS')
+            ram_command('ramdir /work',b'RAM DIR: PASS','tree-folders')
+            assert b'DIR: SRC' in serial.read_bytes() and b'DIR: EMPTY' in serial.read_bytes()
+            ram_command('fatimport 2 /work/src/app.c /workfile/reports/source.c',b'PATH IMPORT: PASS')
+            ram_command('ramdir /work/src',b'RAM DIR: PASS','tree-file')
+            ram_command('ramread /work/src/app.c',b'int main(){return 6*7;}.')
+            ram_command('edit /work/src/app.c',b'EDITOR OPEN: PASS','tree-editor')
+            key(proc,'ctrl','q')
+            ram_command('ramrmdir /work',b'RAM FILE: DENIED OR FAILED')
+            ram_command('ramdel /work/src',b'RAM FILE: DENIED OR FAILED')
+            ram_command('ramdel /work/src/app.c',b'RAM DELETE: PASS')
+            ram_command('ramrmdir /work/src',b'RAM RMDIR: PASS')
+            ram_command('ramrmdir /work/empty',b'RAM RMDIR: PASS')
+            ram_command('ramrmdir /work',b'RAM RMDIR: PASS')
+            ram_command('ramlist',b'RAM DIRECTORY LISTED')
+            print('PASS: native FAT32 folder hierarchy, nested import and editor, empty folder, nonempty/type protection, isolated file/folder removal',flush=True)
             # Source written inside Sparrow Editor, compiled inside kernel,
             # read back from RAM as SPX and executed through existing CPL3 ABI.
             ram_command('editnew calc2.c',b'EDITOR NEW: PASS')

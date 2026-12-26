@@ -6,7 +6,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 lab=pathlib.Path(os.environ['SETTINGS_LAB_IMAGE']).resolve()
-normal=r/'build/SparrowOS-0.20.img'
+normal=r/'build/SparrowOS-0.21.img'
 def read_obj(p,timeout=10):
     data=b'';end=time.monotonic()+timeout
     while time.monotonic()<end:
@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
                     else:
                         key(p,'f2');start=len(serial.read_bytes())
                         for c in command:
-                            key(p,'spc' if c==' ' else 'dot' if c=='.' else c)
+                            key(p,'spc' if c==' ' else 'dot' if c=='.' else 'slash' if c=='/' else c)
                         key(p,'ret')
                     end=time.monotonic()+35
                     while time.monotonic()<end:
@@ -87,6 +87,36 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
                 (r/'build'/('serial-settings-'+label+'.log')).write_bytes(serial.read_bytes())
             finally:
                 if p.poll() is None:p.terminate();p.wait(10)
+    if os.environ.get('TREE_VM_ONLY')=='1':
+        run('tree-save',lab,b'SETTINGS LAB: EMPTY',actions=[
+            ('formatram',b'RAM FORMAT PLAN:'),('confirmram',b'RAM FORMAT: PASS'),
+            ('rammkdir /work',b'RAM MKDIR: PASS'),('rammkdir /work/src',b'RAM MKDIR: PASS'),('rammkdir /work/empty',b'RAM MKDIR: PASS'),
+            ('editnew /work/src/app.c',b'EDITOR NEW: PASS'),('@editor:int main(){return 6*7;}',b'EDITOR SAVE: PASS'),
+            ('build /work/src/app.c /work/src/app.spx',b'BUILD: PASS'),
+            ('runspx /work/src/app.c /work/src/app.spx',b'SPX RUN: PASS / RESULT: 42'),
+            ('ramsave',b'VM ARCHIVE SAVE: PASS'),
+            ('ramrmdir /work/empty',b'RAM RMDIR: PASS'),
+            ('ramnew /work/note.txt second version',b'RAM CREATE: PASS'),
+            ('ramsave',b'VM ARCHIVE SAVE: PASS')])
+        saved=fixture.read_bytes()
+        assert saved[:16*512]==original[:16*512] and saved[146*512:]==original[146*512:]
+        assert saved[16*512:16*512+8]==b'SPRFIL02' and saved[81*512:81*512+8]==b'SPRFIL02'
+        run('tree-restore',lab,b'SETTINGS LAB: EMPTY',actions=[
+            ('ramrestore',b'VM ARCHIVE RESTORE: PASS'),
+            ('ramread /work/note.txt',b'second version'),
+            ('ramdir /work/empty',b'RAM FILE: DENIED OR FAILED'),
+            ('runspx /work/src/app.c /work/src/app.spx',b'SPX RUN: PASS / RESULT: 42'),
+            ('ramdir /work/src',b'RAM DIR: PASS')])
+        damaged=bytearray(saved);damaged[(81+1)*512+10]^=1;fixture.write_bytes(damaged)
+        run('tree-fallback',lab,b'SETTINGS LAB: EMPTY',actions=[
+            ('ramrestore',b'VM ARCHIVE RESTORE: PASS'),
+            ('ramdir /work/empty',b'RAM DIR: PASS'),
+            ('ramread /work/note.txt',b'RAM FILE: DENIED OR FAILED'),
+            ('runspx /work/src/app.c /work/src/app.spx',b'SPX RUN: PASS / RESULT: 42'),
+            ('ramdir /work',b'RAM DIR: PASS')])
+        assert all(digest(p)==sha for p,sha in before.items())
+        print('PASS: three fresh VM starts; nested source and native SPX, real result 42; two V2 tree snapshots, empty-folder preservation, latest restored, damaged latest falls back, writes bounded and boot images unchanged')
+        raise SystemExit(0)
     if os.environ.get('COMPILER_VM_ONLY')=='1':
         run('compiler-save',lab,b'SETTINGS LAB: EMPTY',actions=[
             ('formatram',b'RAM FORMAT PLAN:'),('confirmram',b'RAM FORMAT: PASS'),
@@ -120,12 +150,12 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
         ('formatram',b'RAM FORMAT PLAN:'),('confirmram',b'RAM FORMAT: PASS'),
         ('ramnew note.txt first text',b'RAM CREATE: PASS'),('ramnew other.txt second',b'RAM CREATE: PASS'),
         ('ramsave',b'VM ARCHIVE SAVE: PASS')])
-    b=fixture.read_bytes();assert b[:512]==original[:512] and b[1536:16*512]==original[1536:16*512] and b[81*512:]==original[81*512:] and b[16*512:16*512+8]==b'SPRFIL01' and b[512:520]==b'SPRPREF1'
+    b=fixture.read_bytes();assert b[:512]==original[:512] and b[1536:16*512]==original[1536:16*512] and b[81*512:]==original[81*512:] and b[16*512:16*512+8]==b'SPRFIL02' and b[512:520]==b'SPRPREF1'
     assert struct.unpack_from('<II',b,524)==(1,2) and zlib.crc32(b[512:1020])==struct.unpack_from('<I',b,1020)[0]
     run('restore-ocean',lab,b'SETTINGS RESTORED: OCEAN',actions=[('ramrestore',b'VM ARCHIVE RESTORE: PASS'),('ramread note.txt',b'first text'),('ramrestore',b'VM ARCHIVE: DENIED OR FAILED'),('ramread other.txt',b'second')])
     assert fixture.read_bytes()==b
     run('save-sunset',lab,b'SETTINGS RESTORED: OCEAN',theme='4',persist=True,actions=[('ramrestore',b'VM ARCHIVE RESTORE: PASS'),('ramedit note.txt revised text',b'RAM EDIT: PASS'),('ramdel other.txt',b'RAM DELETE: PASS'),('ramsave',b'VM ARCHIVE SAVE: PASS')])
-    b=fixture.read_bytes();assert b[:512]==original[:512] and b[1536:16*512]==original[1536:16*512] and b[146*512:]==original[146*512:] and b[81*512:81*512+8]==b'SPRFIL01'
+    b=fixture.read_bytes();assert b[:512]==original[:512] and b[1536:16*512]==original[1536:16*512] and b[146*512:]==original[146*512:] and b[81*512:81*512+8]==b'SPRFIL02'
     assert struct.unpack_from('<II',b,1036)==(2,3) and zlib.crc32(b[1024:1532])==struct.unpack_from('<I',b,1532)[0]
     bad=bytearray(b);bad[1050]^=1;bad[82*512+5]^=1;fixture.write_bytes(bad)
     run('recover-ocean',lab,b'SETTINGS RESTORED: OCEAN',actions=[('ramrestore',b'VM ARCHIVE RESTORE: PASS'),('ramread note.txt',b'first text'),('ramread other.txt',b'second')])

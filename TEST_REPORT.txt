@@ -1,13 +1,14 @@
-Sparrow OS 0.20 — Developer Preview, 2026-12-26
+Sparrow OS 0.21 — Developer Preview, 2026-12-26
 Original standalone x86-64 PE EFI; no other OS runtime.
-Clean independent builds reproduced EFI, RAW boot/data and SPX; separate LAB build independently reproduced EFI and RAW. VDI compared equal to RAW. SHA-256 unchanged after normal VM tests; LAB test verified boot hashes.
-Host UBSan checks PASS: memory allocator, SPX parser, FAT root reader, new VFAT path reader, disk registry, USB protocol, RAM CRUD/formatter, settings records, file snapshot, service, editor and compiler.
-New native read-only browser: paths and nested folders, VFAT LFN crossing nonadjacent clusters, UTF-16 to UTF-8 and Cyrillic on screen, aliases, exact text on synthetic SATA, NVMe and USB. Traversal, missing paths, damaged LFN chains, ambiguous lookup, cyclic directory chain and capacity rejected; damaged LFN allowed valid short alias fallback. Imported source to RAM, duplicate import denied, native editor opened exact contents.
-QEMU/OVMF x86-64 normal smoke: qemu64 256 MiB RAW and Nehalem 512 MiB VDI. The first parallel RAW run missed keyboard input at formatram (before new path tests); repeated with longer key delay, full run passed. Both final normal VM tests performed complete regression including native compiler 42/43, 292 jobs created/reaped and six stable allocations. No external storage writes.
-Separate focused compiler persistence VM-LAB: two fresh starts on synthetic settings disk, code and package restored and ran result 42 again. Ordinary physical media remains read-only. No real hardware validation, office format decoding, account authentication or browser yet.
-Actual VM captures: 110.
+Clean independent normal/LAB builds reproduced EFI, RAW boot/data and SPX; VDI compared equal to RAW. Normal VM and LAB boot images unchanged.
+Host UBSan checks PASS: memory allocator, SPX parser, FAT root and paths, disk registry, USB protocol, RAM formatter and CRUD, new tree reader/writer, settings, V1/V2 archive, service, editor and compiler. Actual FAT32 directory sectors with dot entries; exact independent read, separate same-name files, empty folders; duplicate, invalid paths, wrong type, nonempty delete, cycles, full slots, invalid parent and CRC-valid invalid forest refused.
+Native RAM file manager and editor now work with nested short-name paths; native compiler may generate and run a package within a folder. Ordinary external media remain read-only. Source import into nested RAM, read back and opened in editor; protected nonempty folder and wrong-type deletion refused; independent file/folder deletion tested.
+QEMU/OVMF x86-64 normal smoke PASS: qemu64 256 MiB RAW and Nehalem 512 MiB VDI; full prior regression, new tree tests, actual compiler 42/43, 292 jobs created/reaped, allocator baseline six.
+Separate VM-only TREE test: three fresh starts on synthetic settings disk. Source app.c and app.spx inside /work/src, native result 42. First snapshot also contains /work/empty. Second snapshot deletes empty folder and adds note.txt. New VM restores latest and runs SPX 42. Corrupted latest bank, new VM restores first generation, empty folder present, note absent, SPX 42 again. Writes bounded to marked disposable fixture; boot image unchanged. Host migration from legacy SPRFIL01 and interruption/corruption regression. Do not mount V2 lab disk in old OS versions.
+Limits: 8 total RAM file/folder slots, 4 KiB per file, short ASCII 8.3 creation, explicit save/restore only in VM LAB; no persistent physical storage, full account authentication, DOCX/XLSX/PDF or browser. Real-hardware installation unverified; normal storage read-only. All screenshots actual VM captures, not mockups.
+Actual VM captures: 118.
 
---- RAW / qemu64 (retry) ---
+--- RAW / qemu64 ---
 PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
 PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
 PASS: live kernel accepts keyboard input and computes 12+30=42
@@ -27,6 +28,7 @@ PASS: native file create/edit/read/delete, duplicate rejection and preserved oth
 PASS: F11 task manager, protected and stale PID rejected, ready PID terminated and reaped; on-demand index allocated one page, active client blocked timeout and stop, release-idle reclaimed page, restart and explicit stop verified
 PASS: F12 native editor saved actual multiline mixed-case source, navigation changed 42 to 43, reread exact bytes; dirty close and new file denied, explicit discard retained saved text
 PASS: native FAT32 nested folders and long names, UTF-8 Cyrillic listing, exact text on SATA/NVMe/USB, traversal and missing files denied, import to RAM and open in native editor, duplicate import denied
+PASS: native FAT32 folder hierarchy, nested import and editor, empty folder, nonempty/type protection, isolated file/folder removal
 PASS: native editor source compiled into separate SPX1 RAM file, ran actual CPL3 result 42; edited source denied stale binary, explicit rebuild ran 43, duplicate and malformed/fake package refused, both job spaces reaped
 PASS: deliberate invalid opcode caught; diagnostic panic screen, no reboot
 
@@ -50,6 +52,7 @@ PASS: native file create/edit/read/delete, duplicate rejection and preserved oth
 PASS: F11 task manager, protected and stale PID rejected, ready PID terminated and reaped; on-demand index allocated one page, active client blocked timeout and stop, release-idle reclaimed page, restart and explicit stop verified
 PASS: F12 native editor saved actual multiline mixed-case source, navigation changed 42 to 43, reread exact bytes; dirty close and new file denied, explicit discard retained saved text
 PASS: native FAT32 nested folders and long names, UTF-8 Cyrillic listing, exact text on SATA/NVMe/USB, traversal and missing files denied, import to RAM and open in native editor, duplicate import denied
+PASS: native FAT32 folder hierarchy, nested import and editor, empty folder, nonempty/type protection, isolated file/folder removal
 PASS: native editor source compiled into separate SPX1 RAM file, ran actual CPL3 result 42; edited source denied stale binary, explicit rebuild ran 43, duplicate and malformed/fake package refused, both job spaces reaped
 PASS: deliberate general protection fault with hardware error code caught; diagnostic panic screen, no reboot
 
@@ -65,11 +68,13 @@ PASS: common registration, duplicate rejection, transport dispatch, bounds, isol
 PASS: bounded USB MSC descriptor parsing, malformed interface/endpoint and BOT tag/signature/residue/status validation
 PASS: bounded 8-file CRUD, binary 4096-byte data, duplicate/capacity/path rejection, edit, zero length, deletion reuse, plan protection and independent file preservation
 PASS: explicit plan/confirm, cancellation, repeat format, GPT CRC/backup, mirrored FAT, sample write/read/erase, no external I/O
+PASS: actual nested FAT32 directories, independent reader, dot entries, same names in separate folders, empty folders, bounded slots, path/type/duplicate/nonempty rejection, tree validation, atomic restore and isolated deletion
 PASS: fixed record, every byte corruption, absent/blank media, two slots, reboot restore, fallback, denied write, corrupt pair
+PASS: V1 bank migrated to V2; nested tree, empty folder, fallback from checksum-valid invalid forest and nonempty-directory restore refusal
 PASS: archive 4096-byte binary and empty file, restart, nonempty restore refusal, replacement, interrupted bank commit, prior bank preserved, corrupt pair fails closed
 PASS: no autostart, invalid/format-pending denial, cache hit, lease prevents idle/stop, release timeout, page reclaim and restart
 PASS: text creation, exact case/newline/tab, navigation and edit, save/reopen, dirty close, conflict, binary rejection, 4096 limit, format-generation guard, empty file
 PASS: native SPX deterministic encoding/CRC, variable assignment, precedence, u32 wrap, comments, truncation, invalid syntax, depth, range, capacity and uninitialized references
 
 --- VM LAB ---
-PASS: native editor/compiler created source and SPX, real result 42, after reboot exact saved package ran again; boot unchanged
+PASS: three fresh VM starts; nested source and native SPX, real result 42; two V2 tree snapshots, empty-folder preservation, latest restored, damaged latest falls back, writes bounded and boot images unchanged

@@ -12,7 +12,8 @@
 #define FILE_SECTORS 8u
 typedef struct {u32 lba;u8 data[512];} Sector;
 static Sector slots[SLOTS],rollback[SLOTS];
-static u8 verify_buffer[RAM_FILE_BYTES];
+static RamTree current,candidate;
+static FatPathEntry path_list[FAT_LIST_LIMIT];
 static unsigned used,generation,sample,planned,registered,state;
 static unsigned index=DISK_MAX;
 static FatVolume volume;
@@ -106,10 +107,10 @@ int ram_confirm(void){
     if(!planned||!identity())return 0;
     planned=0;sample=0;volume=(FatVolume){0};
     if(!build()||!verify_empty()){state=RAM_FAILED;volume=(FatVolume){0};return 0;}
+    zero((u8*)&current,sizeof(current));zero((u8*)&candidate,sizeof(candidate));
     generation++;state=RAM_FORMATTED;return 1;
 }
 
-static u32 get32(const u8*b){return (u32)b[0]|(u32)b[1]<<8|(u32)b[2]<<16|(u32)b[3]<<24;}
 static int valid_char(char c){return (c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_';}
 static char upper(char c){return c>='a'&&c<='z'?c-32:c;}
 /* Strict 8.3 ASCII, no paths or control characters. */
@@ -122,77 +123,184 @@ static int name83(const char*name,u8 out[11]){
     if(name[i]){i++;for(;name[i];i++){char c=upper(name[i]);if(j==3||!valid_char(c))return 0;out[8+j++]=c;}if(!j)return 0;}
     return 1;
 }
+
 static int active(void){return identity()&&volume.mounted&&!planned&&state!=RAM_FAILED;}
-unsigned ram_file_list(FatFile out[FAT_LIST_LIMIT]){
-    if(!identity()||!volume.mounted||!out)return 0;
-    return fat_list(&volume,out);
-}
-int ram_file_read(const char*name,u8*data,usize cap,usize*length){
-    u8 key[11];if(length)*length=0;
-    return identity()&&volume.mounted&&name83(name,key)&&cap<=RAM_FILE_BYTES&&fat_read(&volume,(const char*)key,data,cap,length);
-}
-/* Every file slot owns a disjoint fixed range of eight clusters. No allocation
- * outside this lab geometry. Validate root and FAT mirrors before mutation. */
-static unsigned base(unsigned slot){return 3+slot*FILE_SECTORS;}
-static int metadata(u8 root[512],u8 fat[512],unsigned *allocated){
-    u8 mirror[512],expected[512];zero(expected,512);w32(expected,0x0ffffff8u);w32(expected+4,0x0fffffffu);w32(expected+8,0x0fffffffu);
-    if(!active()||!disk_read(index,DATA,root)||!disk_read(index,START+RESERVED,fat)||
-       !disk_read(index,START+RESERVED+FATSZ,mirror)||!same(fat,mirror,512))return 0;
-    *allocated=0;
-    for(unsigned i=0;i<RAM_FILE_LIMIT;i++){
-        const u8*e=root+32*i;
-        if(!e[0]||e[0]==0xe5){if(!e[0])for(unsigned j=i+1;j<RAM_FILE_LIMIT;j++)if(root[32*j]&&root[32*j]!=0xe5)return 0;continue;}
-        if(e[11]!=32||e[20]||e[21])return 0;
-        for(unsigned j=0;j<11;j++)if(e[j]!=' '&&!valid_char((char)e[j]))return 0;
-        for(unsigned j=0;j<i;j++)if(root[32*j]&&root[32*j]!=0xe5&&same(e,root+32*j,11))return 0;
-        u32 sz=get32(e+28),cl=e[26]|((u32)e[27]<<8),n=(sz+511u)/512u;
-        if(sz>RAM_FILE_BYTES||cl!=(sz?base(i):0))return 0;
-        *allocated+=n;
-        for(unsigned j=0;j<n;j++)w32(expected+4*(base(i)+j),j+1<n?base(i)+j+1:0x0fffffffu);
+static int blank(const u8*b,unsigned n){for(unsigned i=0;i<n;i++)if(b[i])return 0;return 1;}
+static int eq(const char*a,const char*b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
+/* Accept bare root short names for existing apps or absolute paths only. */
+int ram_path_canon(const char*path,char out[RAM_PATH_CAP]){
+    if(!path||!out||!*path)return 0;
+    int absolute=*path=='/';const char*p=path+(absolute?1:0);unsigned k=0,depth=0;
+    out[k++]='/';if(!*p){out[k]=0;return absolute;}
+    while(*p){
+        char component[13];unsigned n=0;
+        while(*p&&*p!='/'){if(n==12)return 0;component[n++]=upper(*p++);}
+        component[n]=0;u8 key[11];
+        if(!n||!name83(component,key)||++depth>RAM_FILE_LIMIT||k+n>=RAM_PATH_CAP)return 0;
+        for(unsigned j=0;j<n;j++)out[k++]=component[j];
+        if(*p){if(!absolute||!p[1]||k+1>=RAM_PATH_CAP)return 0;out[k++]='/';p++;}
     }
-    for(unsigned i=RAM_FILE_LIMIT*32;i<512;i++)if(root[i])return 0;
-    return same(fat,expected,512);
+    out[k]=0;return 1;
 }
-static unsigned locate(const u8*root,const u8*key){
-    for(unsigned i=0;i<RAM_FILE_LIMIT;i++)if(root[32*i]&&root[32*i]!=0xe5&&same(root+32*i,key,11))return i;
+static unsigned base(unsigned slot){return 3+slot*FILE_SECTORS;}
+static unsigned find_child(const RamTree*t,unsigned parent,const char*name){
+    for(unsigned i=0;i<RAM_FILE_LIMIT;i++)if(t->node[i].kind&&t->node[i].parent==parent&&eq(t->node[i].name,name))return i;
     return RAM_FILE_LIMIT;
+}
+/* Resolve all parent components without ever accepting dot traversal. */
+static int target(const RamTree*t,const char*path,unsigned*parent,unsigned*slot,char leaf[13]){
+    char full[RAM_PATH_CAP];
+    if(!ram_path_canon(path,full)||!full[1])return 0;
+    const char*p=full+1;*parent=0;
+    for(;;){
+        unsigned n=0;while(*p&&*p!='/')leaf[n++]=*p++;leaf[n]=0;
+        *slot=find_child(t,*parent,leaf);
+        if(!*p)return 1;
+        if(*slot==RAM_FILE_LIMIT||t->node[*slot].kind!=RAM_NODE_DIR)return 0;
+        *parent=*slot+1;p++;
+    }
+}
+int ram_tree_validate(const RamTree*t){
+    if(!t)return 0;
+    for(unsigned i=0;i<RAM_FILE_LIMIT;i++){
+        const RamNode*n=&t->node[i];const u8*d=t->data[i];
+        if(!n->kind){if(!blank((const u8*)n,sizeof(*n))||!blank(d,RAM_FILE_BYTES))return 0;continue;}
+        unsigned len=0;while(len<13&&n->name[len])len++;
+        u8 key[11];
+        if(!len||len==13||!blank((const u8*)n->name+len,13-len)||!name83(n->name,key)||
+           n->reserved||n->kind>RAM_NODE_DIR||n->bytes>RAM_FILE_BYTES||(n->kind==RAM_NODE_DIR&&n->bytes)||
+           !blank(d+n->bytes,RAM_FILE_BYTES-n->bytes)||n->parent>RAM_FILE_LIMIT)return 0;
+        for(unsigned j=0;j<len;j++)if(upper(n->name[j])!=n->name[j])return 0;
+        for(unsigned j=0;j<i;j++)if(t->node[j].kind&&t->node[j].parent==n->parent&&eq(t->node[j].name,n->name))return 0;
+        unsigned p=n->parent,steps=0;
+        while(p){
+            if(p>RAM_FILE_LIMIT||p==i+1||++steps>=RAM_FILE_LIMIT||t->node[p-1].kind!=RAM_NODE_DIR)return 0;
+            p=t->node[p-1].parent;
+        }
+    }
+    return 1;
+}
+static void dirent(u8*e,const u8*name,u8 attr,u32 cluster,u32 bytes){
+    zero(e,32);cp(e,name,11);e[11]=attr;w16(e+20,(u16)(cluster>>16));w16(e+26,(u16)cluster);w32(e+28,bytes);
+}
+static unsigned sectors(const RamNode*n){return n->kind==RAM_NODE_DIR?1:(n->bytes+511)/512;}
+static void render_dir(const RamTree*t,unsigned parent,u8 b[512]){
+    zero(b,512);unsigned k=0;
+    if(parent){
+        const RamNode*n=t->node+parent-1;
+        dirent(b,(const u8*)".          ",16,base(parent-1),0);
+        dirent(b+32,(const u8*)"..         ",16,n->parent?base(n->parent-1):0,0);k=2;
+    }
+    for(unsigned i=0;i<RAM_FILE_LIMIT;i++){
+        const RamNode*n=t->node+i;
+        if(n->kind&&n->parent==parent){
+            u8 key[11];(void)name83(n->name,key);
+            dirent(b+k++*32,key,n->kind==RAM_NODE_DIR?16:32,sectors(n)?base(i):0,n->bytes);
+        }
+    }
+}
+static unsigned fat_render(const RamTree*t,u8 fat[512]){
+    zero(fat,512);w32(fat,0x0ffffff8u);w32(fat+4,0x0fffffffu);w32(fat+8,0x0fffffffu);
+    unsigned total=0;
+    for(unsigned i=0;i<RAM_FILE_LIMIT;i++){
+        unsigned n=sectors(t->node+i);total+=n;
+        for(unsigned j=0;j<n;j++)w32(fat+4*(base(i)+j),j+1<n?base(i)+j+1:0x0fffffffu);
+    }
+    return total;
+}
+static void render_sector(const RamTree*t,unsigned slot,unsigned sector,u8 b[512]){
+    zero(b,512);const RamNode*n=t->node+slot;
+    if(n->kind==RAM_NODE_DIR&&sector==0)render_dir(t,slot+1,b);
+    else if(n->kind==RAM_NODE_FILE)cp(b,t->data[slot]+sector*512,512);
+}
+static int verify_sector(u32 lba,const u8*b){u8 got[512];return disk_read(index,lba,got)&&same(b,got,512);}
+static int verify_tree(const RamTree*t){
+    if(!active()||!ram_tree_validate(t))return 0;
+    u8 b[512],expected[512];unsigned allocated=fat_render(t,b);
+    if(!verify_sector(START+RESERVED,b)||!verify_sector(START+RESERVED+FATSZ,b))return 0;
+    zero(expected,512);w32(expected,0x41615252);w32(expected+484,0x61417272);
+    w32(expected+488,CLUSTERS-1-allocated);w32(expected+492,0xffffffffu);w32(expected+508,0xaa550000);
+    if(!verify_sector(START+1,expected)||!verify_sector(START+7,expected))return 0;
+    render_dir(t,0,b);if(!verify_sector(DATA,b))return 0;
+    for(unsigned i=0;i<RAM_FILE_LIMIT;i++)for(unsigned j=0;j<FILE_SECTORS;j++){
+        render_sector(t,i,j,b);if(!verify_sector(DATA+base(i)+j-2,b))return 0;
+    }
+    return 1;
 }
 static void backup(void){for(unsigned i=0;i<SLOTS;i++){rollback[i].lba=slots[i].lba;cp(rollback[i].data,slots[i].data,512);}}
 static void restore(unsigned old_used){for(unsigned i=0;i<SLOTS;i++){slots[i].lba=rollback[i].lba;cp(slots[i].data,rollback[i].data,512);}used=old_used;}
-static int mutate(const char*name,const u8*data,usize length,int operation){
-    /* 0 create, 1 replace, 2 delete. Metadata and payload verified before commit;
-     * rollback is RAM-only, not a power-loss journal for physical disks. */
-    u8 key[11],root[512],fat[512],block[512];unsigned allocated;
-    if(length>RAM_FILE_BYTES||(!data&&length)||!name83(name,key)||!metadata(root,fat,&allocated))return 0;
-    unsigned slot=locate(root,key);
-    if(operation==0){
-        if(slot!=RAM_FILE_LIMIT)return 0;
-        for(unsigned i=0;i<RAM_FILE_LIMIT;i++)if(!root[32*i]||root[32*i]==0xe5){slot=i;break;}
-        if(slot==RAM_FILE_LIMIT)return 0;
-    }else if(slot==RAM_FILE_LIMIT)return 0;
-    u8*e=root+32*slot;unsigned old_n=(e[0]&&e[0]!=0xe5)?(get32(e+28)+511)/512:0;
-    unsigned n=operation==2?0:(unsigned)((length+511)/512),old_used=used;
-    backup();
-    for(unsigned j=0;j<FILE_SECTORS;j++){
-        zero(block,512);
-        if(j<n){usize bytes=length-j*512;if(bytes>512)bytes=512;cp(block,data+j*512,(unsigned)bytes);}
-        if(!save(DATA+base(slot)+j-2,block))goto fail;
-        w32(fat+4*(base(slot)+j),j<n?(j+1<n?base(slot)+j+1:0x0fffffffu):0);
+static int commit_tree(const RamTree*t){
+    if(!ram_tree_validate(t)||!verify_tree(&current))return 0;
+    unsigned old_used=used;u8 b[512];backup();
+    unsigned allocated=fat_render(t,b);
+    if(!save(START+RESERVED,b)||!save(START+RESERVED+FATSZ,b)||!fsinfo(allocated))goto fail;
+    render_dir(t,0,b);if(!save(DATA,b))goto fail;
+    for(unsigned i=0;i<RAM_FILE_LIMIT;i++)for(unsigned j=0;j<FILE_SECTORS;j++){
+        render_sector(t,i,j,b);if(!save(DATA+base(i)+j-2,b))goto fail;
     }
-    zero(e,32);
-    if(operation==2)e[0]=0xe5;
-    else{cp(e,key,11);e[11]=32;w16(e+26,n?base(slot):0);w32(e+28,(u32)length);}
-    if(!save(START+RESERVED,fat)||!save(START+RESERVED+FATSZ,fat)||!fsinfo(allocated-old_n+n)||!save(DATA,root))goto fail;
-    unsigned after;usize read_n=0;
-    if(!metadata(root,fat,&after)||after!=allocated-old_n+n)goto fail;
-    if(operation==2){if(locate(root,key)!=RAM_FILE_LIMIT||fat_read(&volume,(const char*)key,verify_buffer,RAM_FILE_BYTES,&read_n))goto fail;}
-    else if(!fat_read(&volume,(const char*)key,verify_buffer,RAM_FILE_BYTES,&read_n)||read_n!=length||!same(verify_buffer,data,(unsigned)length))goto fail;
+    if(!verify_tree(t))goto fail;
+    cp((u8*)&current,(const u8*)t,sizeof(current));
     sample=ram_verify_sample();return 1;
 fail:
     restore(old_used);return 0;
 }
-int ram_file_write(const char*name,const u8*data,usize length,int replace){return (replace==0||replace==1)&&mutate(name,data,length,replace);}
+int ram_tree_export(RamTree*t){
+    if(!t||!verify_tree(&current))return 0;
+    cp((u8*)t,(const u8*)&current,sizeof(current));return 1;
+}
+int ram_tree_restore(const RamTree*t){
+    if(!active())return 0;
+    for(unsigned i=0;i<RAM_FILE_LIMIT;i++)if(current.node[i].kind)return 0;
+    return commit_tree(t);
+}
+int ram_dir_list(const char*path,FatFile out[FAT_LIST_LIMIT],unsigned*count){
+    if(!count)return 0;
+    *count=0;char full[RAM_PATH_CAP];int more=0;
+    if(!out||!identity()||!volume.mounted||!ram_path_canon(path,full)||
+       !fat_path_list(&volume,full,path_list,count,&more)||more)return 0;
+    for(unsigned i=0;i<*count;i++)out[i]=path_list[i].file;
+    return 1;
+}
+unsigned ram_file_list(FatFile out[FAT_LIST_LIMIT]){unsigned n=0;return ram_dir_list("/",out,&n)?n:0;}
+int ram_path_exists(const char*name){
+    unsigned parent,slot;char leaf[13];
+    return active()&&target(&current,name,&parent,&slot,leaf)&&slot<RAM_FILE_LIMIT;
+}
+int ram_file_can_create(const char*path){
+    unsigned parent,slot;char leaf[13];
+    if(!active()||!target(&current,path,&parent,&slot,leaf)||slot!=RAM_FILE_LIMIT)return 0;
+    for(unsigned i=0;i<RAM_FILE_LIMIT;i++)if(!current.node[i].kind)return 1;
+    return 0;
+}
+int ram_file_read(const char*name,u8*data,usize cap,usize*length){
+    char full[RAM_PATH_CAP];if(length)*length=0;
+    return identity()&&volume.mounted&&ram_path_canon(name,full)&&cap<=RAM_FILE_BYTES&&fat_path_read(&volume,full,data,cap,length);
+}
+/* 0 create, 1 replace, 2 delete file, 3 mkdir, 4 nonrecursive rmdir. */
+static int mutate(const char*name,const u8*data,usize length,unsigned op){
+    unsigned parent,slot;char leaf[13];
+    if(!active()||length>RAM_FILE_BYTES||(!data&&length)||!target(&current,name,&parent,&slot,leaf))return 0;
+    if(op==0||op==3){
+        if(slot!=RAM_FILE_LIMIT)return 0;
+        for(slot=0;slot<RAM_FILE_LIMIT&&current.node[slot].kind;slot++){}
+        if(slot==RAM_FILE_LIMIT)return 0;
+    }else{
+        if(slot==RAM_FILE_LIMIT||current.node[slot].kind!=(op==4?RAM_NODE_DIR:RAM_NODE_FILE))return 0;
+        if(op==4)for(unsigned j=0;j<RAM_FILE_LIMIT;j++)if(current.node[j].kind&&current.node[j].parent==slot+1)return 0;
+    }
+    cp((u8*)&candidate,(const u8*)&current,sizeof(current));
+    RamNode*n=candidate.node+slot;zero((u8*)n,sizeof(*n));zero(candidate.data[slot],RAM_FILE_BYTES);
+    if(op==0||op==1||op==3){
+        unsigned i=0;for(;leaf[i];i++)n->name[i]=leaf[i];
+        n->parent=(u8)parent;n->kind=op==3?RAM_NODE_DIR:RAM_NODE_FILE;n->bytes=(u32)length;
+        if(length)cp(candidate.data[slot],data,(unsigned)length);
+    }
+    return commit_tree(&candidate);
+}
+int ram_file_write(const char*name,const u8*data,usize length,int replace){return (replace==0||replace==1)&&mutate(name,data,length,(unsigned)replace);}
 int ram_file_delete(const char*name){return mutate(name,0,0,2);}
+int ram_dir_make(const char*path){return mutate(path,0,0,3);}
+int ram_dir_remove(const char*path){return mutate(path,0,0,4);}
 int ram_verify_sample(void){
     u8 b[512];usize n=0;
     return ram_file_read("SAMPLE.TXT",b,512,&n)&&n==sizeof(fixture)-1&&same(b,(const u8*)fixture,(unsigned)n);

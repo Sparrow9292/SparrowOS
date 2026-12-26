@@ -26,6 +26,7 @@ static unsigned editor_top,editor_left;
 static char editor_notice[72];
 static u8 compiler_source[COMPILER_SOURCE_MAX],compiler_output[COMPILER_FILE_MAX],compiler_saved[COMPILER_FILE_MAX];
 static char file_result[72],file_preview[72];
+static char file_dir[RAM_PATH_CAP]="/";
 static u8 file_buffer[RAM_FILE_BYTES];
 static int memory_ok,break_ok,gdt_ok,vm_ok,ist_ok,sched_ok,user_ok;
 static u64 last_tasks_draw,last_users_draw,last_manager_draw,idle_wakes;
@@ -556,7 +557,7 @@ static void draw_format(void){
 }
 static void format_command(const char *c){
     if(eq(c,"formatram"))logline(ram_plan()?"RAM FORMAT PLAN: GPT FAT32 / VOLATILE ONLY":"RAM FORMAT PLAN: FAIL");
-    else if(eq(c,"confirmram")){int ok=ram_confirm();if(ok){file_result[0]=0;file_preview[0]=0;}logline(ok?"RAM FORMAT: PASS / EMPTY FAT32 MOUNTED":"RAM FORMAT: DENIED OR FAILED");}
+    else if(eq(c,"confirmram")){int ok=ram_confirm();if(ok){file_result[0]=0;file_preview[0]=0;copy(file_dir,"/",RAM_PATH_CAP);}logline(ok?"RAM FORMAT: PASS / EMPTY FAT32 MOUNTED":"RAM FORMAT: DENIED OR FAILED");}
     else if(eq(c,"cancelram"))logline(ram_cancel()?"RAM FORMAT: CANCELLED":"RAM FORMAT: NO PLAN");
     else if(eq(c,"ramfile"))logline(ram_seed()?"RAM SAMPLE: WRITE AND READ PASS":"RAM SAMPLE: DENIED OR FAILED");
     else logline(ram_verify_sample()?"RAM SAMPLE: READ PASS":"RAM SAMPLE: ABSENT OR FAILED");
@@ -566,19 +567,20 @@ static void format_command(const char *c){
 
 static void draw_files(void){
     int w=hw.width,h=hw.height,m=w<800?16:32,y=w<800?78:94;
-    FatFile list[FAT_LIST_LIMIT];unsigned count=ram_file_list(list);char n[24],line[72];
+    FatFile list[FAT_LIST_LIMIT];unsigned count=0;char n[24],line[72];
+    if(!ram_dir_list(file_dir,list,&count)){copy(file_dir,"/",RAM_PATH_CAP);(void)ram_dir_list(file_dir,list,&count);}
     box(m,y-4,w-2*m,h-y-54,panel);
     dot_text(m+16,y+14,"FILE MANAGER",5,teal);
-    text(m+16,y+58,"RAM TEST VOLUME ONLY / 8 FILES / 4 KIB EACH / VOLATILE",1,muted);
-    text(m+16,y+82,"F2: RAMNEW NAME.TXT TEXT / RAMEDIT NAME.TXT TEXT",1,ink);
-    text(m+16,y+103,"RAMREAD NAME.TXT / RAMDEL NAME.TXT / RAMLIST",1,ink);
+    text(m+16,y+58,"RAM TEST VOLUME / 8 ITEMS / 4 KIB PER FILE / VOLATILE",1,muted);
+    text(m+16,y+82,"F2: RAMMKDIR /DOCS   RAMDIR /DOCS   RAMRMDIR /DOCS",1,ink);
+    text(m+16,y+103,"RAMNEW /DOCS/NOTE.TXT TEXT   RAMREAD   RAMEDIT   RAMDEL",1,ink);
     box(m+16,y+126,w-2*m-32,256,0x102337);
-    text(m+30,y+138,"NAME",1,muted);text(m+300,y+138,"SIZE / BYTES",1,muted);
+    copy(line,"FOLDER: ",72);append(line,file_dir,72);text(m+30,y+138,line,1,muted);text(m+500,y+138,"TYPE / BYTES",1,muted);
     for(unsigned i=0;i<count&&i<8;i++){
-        int yy=y+165+i*24;text(m+30,yy,list[i].name,1,teal);number(n,list[i].bytes);text(m+300,yy,n,1,ink);
+        int yy=y+165+i*24;text(m+30,yy,list[i].name,1,teal);number(n,list[i].bytes);text(m+500,yy,list[i].directory?"FOLDER":n,1,ink);
     }
     if(!count)text(m+30,y+165,ram_status().mounted?"EMPTY":"F8: FORMAT RAM DISK FIRST",1,muted);
-    copy(line,"FILES: ",72);number(n,count);append(line,n,72);append(line," / 8",72);text(m+16,y+394,line,1,ink);
+    copy(line,"ITEMS IN FOLDER: ",72);number(n,count);append(line,n,72);append(line," / 8 TOTAL CAPACITY",72);text(m+16,y+394,line,1,ink);
     text(m+16,y+420,file_result[0]?file_result:"NO FILE OPERATION YET",1,teal);
     text(m+16,y+444,file_preview[0]?file_preview:"TEXT PREVIEW / ASCII CLI",1,muted);
     ArchiveStatus ar=archive_status();
@@ -586,7 +588,7 @@ static void draw_files(void){
     else if(ar.state==ARCHIVE_INVALID)text(m+16,y+468,"ARCHIVE INVALID / SESSION ONLY",1,muted);
     else {
         copy(line,"VM LAB: RAMSAVE / RAMRESTORE (EMPTY RAM ONLY) / GEN ",72);number(n,ar.sequence);append(line,n,72);text(m+16,y+468,line,1,teal);
-        copy(line,"SAVED FILES: ",72);number(n,ar.count);append(line,n,72);text(m+16,y+487,line,1,muted);
+        copy(line,"SAVED ITEMS: ",72);number(n,ar.count);append(line,n,72);text(m+16,y+487,line,1,muted);
     }
 }
 static void draw_appearance(void){
@@ -621,7 +623,7 @@ static int path_command(const char*c){
     else if(starts(c,"fatimport ")){op=3;off=10;}
     else return 0;
     const char*p=c+off;
-    unsigned d=0;char dest[16]={0};int valid=0;
+    unsigned d=0;char dest[RAM_PATH_CAP]={0};int valid=0;
     path_count=0;path_more=0;path_preview[0]=0;path_label[0]=0;
     if(p[0]>='1'&&p[0]<='4'&&p[1]==' '){
         d=(unsigned)(p[0]-'1');p+=2;valid=d<disk_count()&&disk_info(d).transport!=DISK_RAM&&volumes[d].mounted;
@@ -661,26 +663,37 @@ static int file_command(const char*c){
     else if(starts(c,"ramedit ")){op=2;off=8;}
     else if(starts(c,"ramread ")){op=3;off=8;}
     else if(starts(c,"ramdel ")){op=4;off=7;}
+    else if(starts(c,"rammkdir ")){op=5;off=9;}
+    else if(starts(c,"ramrmdir ")){op=6;off=9;}
+    else if(starts(c,"ramdir ")){op=7;off=7;}
     else if(eq(c,"ramsave")||eq(c,"ramrestore")){
         int save=eq(c,"ramsave"),ok=save?archive_save():archive_restore();
         copy(file_result,ok?(save?"VM ARCHIVE SAVE: PASS":"VM ARCHIVE RESTORE: PASS"):"VM ARCHIVE: DENIED OR FAILED",72);
-        file_preview[0]=0;logline(file_result);view=8;return 1;
-    }else if(eq(c,"ramlist")){copy(file_result,"RAM DIRECTORY LISTED",72);file_preview[0]=0;view=8;logline(file_result);return 1;}
+        if(!save&&ok){copy(file_dir,"/",RAM_PATH_CAP);}file_preview[0]=0;logline(file_result);view=8;return 1;
+    }else if(eq(c,"ramlist")){copy(file_dir,"/",RAM_PATH_CAP);copy(file_result,"RAM DIRECTORY LISTED",72);file_preview[0]=0;view=8;logline(file_result);return 1;}
     else return 0;
-    char name[16];unsigned j=0;const char*t=c+off;
-    while(*t&&*t!=' '&&j<15)name[j++]=*t++;
+    char name[RAM_PATH_CAP];unsigned j=0;const char*t=c+off;
+    while(*t&&*t!=' '&&j+1<RAM_PATH_CAP)name[j++]=*t++;
     name[j]=0;file_preview[0]=0;
     if(*t==' ')t++;
     unsigned n=0;while(t[n])n++;
     int ok=0;
-    if(j&&j<15){
+    if(j&&j+1<RAM_PATH_CAP){
         if(op<=2)ok=ram_file_write(name,(const u8*)t,n,op==2);
         else if(op==3&&!n){
             usize bytes=0;ok=ram_file_read(name,file_buffer,sizeof(file_buffer),&bytes);
             if(ok){for(unsigned i=0;i<bytes&&i<70;i++){u8 ch=file_buffer[i];file_preview[i]=ch>=32&&ch<=126?(char)ch:'.';file_preview[i+1]=0;}}
         }else if(op==4&&!n)ok=ram_file_delete(name);
+        else if(op==5&&!n)ok=ram_dir_make(name);
+        else if(op==6&&!n)ok=ram_dir_remove(name);
+        else if(op==7&&!n){
+            FatFile list[FAT_LIST_LIMIT];unsigned count;char full[RAM_PATH_CAP];
+            ok=ram_path_canon(name,full)&&ram_dir_list(full,list,&count);
+            if(ok){copy(file_dir,full,RAM_PATH_CAP);
+                for(unsigned i=0;i<count;i++){serial(list[i].directory?"DIR: ":"FILE: ");serial(list[i].name);serial("\n");}}
+        }
     }
-    copy(file_result,ok?(op==1?"RAM CREATE: PASS":op==2?"RAM EDIT: PASS":op==3?"RAM READ: PASS":"RAM DELETE: PASS"):"RAM FILE: DENIED OR FAILED",72);
+    copy(file_result,ok?(op==1?"RAM CREATE: PASS":op==2?"RAM EDIT: PASS":op==3?"RAM READ: PASS":op==4?"RAM DELETE: PASS":op==5?"RAM MKDIR: PASS":op==6?"RAM RMDIR: PASS":"RAM DIR: PASS"):"RAM FILE: DENIED OR FAILED",72);
     logline(file_result);if(op==3&&ok)logline(file_preview);view=8;return 1;
 }
 
@@ -810,16 +823,16 @@ static int ends_with(const char*s,const char*suf){
     unsigned n=0,m=0;while(s[n])n++;while(suf[m])m++;
     return n>=m&&eq(s+n-m,suf);
 }
-static int two_names(const char*s,char a[13],char b[13]){
-    unsigned i=0;while(*s&&*s!=' '){if(i==12)return 0;a[i++]=*s++;}
+static int two_names(const char*s,char a[RAM_PATH_CAP],char b[RAM_PATH_CAP]){
+    unsigned i=0;while(*s&&*s!=' '){if(i+1==RAM_PATH_CAP)return 0;a[i++]=*s++;}
     a[i]=0;if(!i||*s!=' ')return 0;
     while(*s==' ')s++;
-    i=0;while(*s&&*s!=' '){if(i==12)return 0;b[i++]=*s++;}
+    i=0;while(*s&&*s!=' '){if(i+1==RAM_PATH_CAP)return 0;b[i++]=*s++;}
     b[i]=0;return i&&!*s;
 }
 static void compiler_notice(const char*s){editor_message(s);if(editor_status().open)view=11;}
 static void compiler_command(const char*c){
-    char src[13],dst[13],line[72],n[24];usize len=0,stored=0;
+    char src[RAM_PATH_CAP],dst[RAM_PATH_CAP],line[72],n[24];usize len=0,stored=0;
     int run=starts(c,"runspx "),replace=starts(c,"rebuild ");
     const char*args=c+(run?7:replace?8:6);
     if(!two_names(args,src,dst)||!ends_with(src,".c")||!ends_with(dst,".spx")||
@@ -872,7 +885,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.20  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.21  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK","F11 TASKS+","F12 EDITOR"};
     for(unsigned i=0;i<12;i++){int tw=(w-2*m)/12;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -956,7 +969,7 @@ static void execute(void){
     else if(eq(cmd,"theme ocean"))theme_select(2);
     else if(eq(cmd,"theme sunset"))theme_select(3);
     else if(eq(cmd,"theme graphite"))theme_select(4);
-    else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");logline("RAMNEW RAMEDIT RAMREAD RAMDEL RAMLIST RAMSAVE RAMRESTORE");logline("FATDIR FATOPEN FATIMPORT / DEVICE 1-4 / ABSOLUTE PATH");}
+    else if(eq(cmd,"help")){logline("HELP INFO CLEAR DESKTOP SYSTEM CALC 12+30");logline("MEM MEMTEST BREAK VM VMTEST ISTTEST");logline("TASKS SCHEDTEST TASKPAUSE TASKRESUME");logline("USERS USERTEST PROCNEW PROCRUN PROCSTOP PROCTEST PROCS PREEMPT");logline("BGSTART BGSTOP BGSTAT BGFAULT");logline("APPHELLO APPCALC APPTEST APPINFO");logline("DISKS DISKTEST DISKRUN NVMERUN USBRUN FRAGCHECK");logline("FORMATRAM CONFIRMRAM CANCELRAM RAMFILE RAMCHECK / F8");logline("RAMNEW RAMEDIT RAMREAD RAMDEL RAMLIST RAMSAVE RAMRESTORE");logline("RAMMKDIR RAMDIR RAMRMDIR /ABSOLUTE/PATH");logline("FATDIR FATOPEN FATIMPORT / DEVICE 1-4 / ABSOLUTE PATH");}
     else if(starts(cmd,"editnew ")||starts(cmd,"edit ")){int create=starts(cmd,"editnew ");int ok=editor_open(cmd+(create?8:5),create);
         if(ok){editor_top=editor_left=0;editor_message(create?"EDITOR NEW: PASS":"EDITOR OPEN: PASS");view=11;}
         else editor_message("EDITOR OPEN: DENIED / UNSAVED OR INVALID FILE");
@@ -1059,7 +1072,7 @@ static void scan(u8 k){
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.20\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.21\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -1111,7 +1124,7 @@ void kernel_main(const BootInfo *info){
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
     scheduler_workers(0);serial("SPARROW: DEMO WORKERS OFF BY DEFAULT / HLT IDLE\n");
-    logline("SPARROW OS 0.20 / NATIVE X86-64");
+    logline("SPARROW OS 0.21 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){

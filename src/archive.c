@@ -9,7 +9,9 @@ static ArchiveStatus status;
 typedef struct {u8 head[512];u8 body[ARCHIVE_BODY_BYTES];} Bank;
 static Bank active,scratch,check;
 static unsigned selected;
-static const char magic[]="SPRFIL01";
+static const char magic[]="SPRFIL02";
+static const char legacy[]="SPRFIL01";
+static RamTree tree;
 static void zero(u8*p,unsigned n){for(unsigned i=0;i<n;i++)p[i]=0;}
 static void cp(u8*d,const u8*s,unsigned n){for(unsigned i=0;i<n;i++)d[i]=s[i];}
 static int same(const u8*a,const u8*b,unsigned n){for(unsigned i=0;i<n;i++)if(a[i]!=b[i])return 0;return 1;}
@@ -27,18 +29,31 @@ static int filename(const u8*n){
 }
 static u8*entry(Bank*b,unsigned i){return b->head+32+20*i;}
 static const u8*centry(const Bank*b,unsigned i){return b->head+32+20*i;}
+/* V2 has a fixed slot table (name[13], kind, parent, reserved, length).
+ * Legacy V1 snapshots are decoded as root-only files; first new save is V2.
+ * Validate the complete forest before restoring anything to RAM. */
 static int validate(const Bank*b,ArchiveStatus*out){
-    if(!same(b->head,(const u8*)magic,8)||get(b->head+8)!=1||!get(b->head+12))return 0;
+    u32 version=get(b->head+8);
+    if(!((version==1&&same(b->head,(const u8*)legacy,8))||
+         (version==2&&same(b->head,(const u8*)magic,8)))||!get(b->head+12))return 0;
     unsigned count=get(b->head+16);
     if(count>RAM_FILE_LIMIT||get(b->head+508)!=crc(b->head,508)||get(b->head+20)!=crc(b->body,ARCHIVE_BODY_BYTES)||
        !blank(b->head+24,8)||!blank(b->head+32+20*RAM_FILE_LIMIT,508-32-20*RAM_FILE_LIMIT))return 0;
+    zero((u8*)&tree,sizeof(tree));unsigned live=0;
     for(unsigned i=0;i<RAM_FILE_LIMIT;i++){
-        const u8*e=centry(b,i);const u8*d=b->body+i*RAM_FILE_BYTES;
-        if(i>=count){if(!blank(e,20)||!blank(d,RAM_FILE_BYTES))return 0;continue;}
+        const u8*e=centry(b,i);const u8*d=b->body+i*RAM_FILE_BYTES;RamNode*n=tree.node+i;
         unsigned len=get(e+16);
-        if(!filename(e)||len>RAM_FILE_BYTES||!blank(d+len,RAM_FILE_BYTES-len))return 0;
-        for(unsigned j=0;j<i;j++)if(same(e,centry(b,j),16))return 0;
+        if(version==1){
+            if(i>=count){if(!blank(e,20)||!blank(d,RAM_FILE_BYTES))return 0;continue;}
+            if(!filename(e))return 0;
+            n->kind=RAM_NODE_FILE;
+        }else{
+            n->kind=e[13];n->parent=e[14];n->reserved=e[15];
+        }
+        cp((u8*)n->name,e,13);n->bytes=len;cp(tree.data[i],d,RAM_FILE_BYTES);
+        if(n->kind)live++;
     }
+    if(live!=count||!ram_tree_validate(&tree))return 0;
     *out=(ArchiveStatus){ARCHIVE_READY,count,get(b->head+12)};return 1;
 }
 static int read_bank(unsigned i,Bank*b){
@@ -72,17 +87,17 @@ int archive_save(void){
 #ifdef SPARROW_SETTINGS_LAB
     RamStatus rs=ram_status();
     if(status.state==ARCHIVE_OFF||status.state==ARCHIVE_INVALID||status.sequence==~0u||!rs.mounted||rs.state==RAM_PLANNED)return 0;
-    FatFile files[FAT_LIST_LIMIT];unsigned count=ram_file_list(files);
-    if(count>RAM_FILE_LIMIT)return 0;
+    if(!ram_tree_export(&tree))return 0;
+    unsigned count=0;
     zero(scratch.head,512);zero(scratch.body,ARCHIVE_BODY_BYTES);
-    cp(scratch.head,(const u8*)magic,8);put(scratch.head+8,1);put(scratch.head+12,status.sequence+1);put(scratch.head+16,count);
-    for(unsigned i=0;i<count;i++){
-        u8*e=entry(&scratch,i);usize n=0;unsigned j=0;
-        if(files[i].directory||files[i].bytes>RAM_FILE_BYTES)return 0;
-        for(;j<13&&files[i].name[j];j++)e[j]=(u8)files[i].name[j];
-        if(j>=13||!filename(e)||!ram_file_read(files[i].name,scratch.body+i*RAM_FILE_BYTES,RAM_FILE_BYTES,&n)||n!=files[i].bytes)return 0;
-        put(e+16,(u32)n);
+    cp(scratch.head,(const u8*)magic,8);put(scratch.head+8,2);put(scratch.head+12,status.sequence+1);
+    for(unsigned i=0;i<RAM_FILE_LIMIT;i++){
+        u8*e=entry(&scratch,i);const RamNode*n=tree.node+i;
+        cp(e,(const u8*)n->name,13);e[13]=n->kind;e[14]=n->parent;e[15]=n->reserved;
+        put(e+16,n->bytes);cp(scratch.body+i*RAM_FILE_BYTES,tree.data[i],RAM_FILE_BYTES);
+        if(n->kind)count++;
     }
+    put(scratch.head+16,count);
     put(scratch.head+20,crc(scratch.body,ARCHIVE_BODY_BYTES));put(scratch.head+508,crc(scratch.head,508));
     ArchiveStatus v={0};if(!validate(&scratch,&v))return 0;
     unsigned target=status.sequence?1-selected:0;
@@ -95,19 +110,17 @@ int archive_save(void){
 }
 int archive_restore(void){
 #ifdef SPARROW_SETTINGS_LAB
-    ArchiveStatus v;FatFile files[FAT_LIST_LIMIT];RamStatus rs=ram_status();
-    if(status.state==ARCHIVE_OFF||status.state==ARCHIVE_EMPTY||status.state==ARCHIVE_INVALID||rs.state==RAM_PLANNED||
-       !validate(&active,&v)||(rs.mounted&&ram_file_list(files)!=0))return 0;
-    /* Empty or absent volatile volume only. Existing files are never replaced. */
-    if(!rs.mounted&&(!ram_plan()||!ram_confirm()))return 0;
-    for(unsigned i=0;i<v.count;i++){
-        const u8*e=centry(&active,i);
-        if(!ram_file_write((const char*)e,active.body+i*RAM_FILE_BYTES,get(e+16),0)){
-            /* Only newly restored files can exist here. Return to empty on failure. */
-            if(ram_plan())ram_confirm();
-            return 0;
-        }
+    ArchiveStatus v;RamStatus rs=ram_status();
+    if(status.state==ARCHIVE_OFF||status.state==ARCHIVE_EMPTY||status.state==ARCHIVE_INVALID||rs.state==RAM_PLANNED)return 0;
+    if(rs.mounted){
+        if(!ram_tree_export(&tree))return 0;
+        for(unsigned i=0;i<RAM_FILE_LIMIT;i++)if(tree.node[i].kind)return 0;
     }
+    if(!validate(&active,&v))return 0;
+    /* Empty or absent volatile volume only. Existing files or empty folders
+     * are never replaced. The complete candidate is applied transactionally. */
+    if(!rs.mounted&&(!ram_plan()||!ram_confirm()))return 0;
+    if(!ram_tree_restore(&tree))return 0;
     status.state=ARCHIVE_RESTORED;return 1;
 #else
     return 0;

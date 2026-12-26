@@ -29,8 +29,8 @@ int service_index(u64 now){
     service_tick(now);
     RamStatus r=ram_status();if(failed||!r.mounted||r.state==RAM_PLANNED)return 0;
     if(!cache){cache=(Index*)vm_service_alloc();if(!cache)return 0;started++;}
-    cache->count=ram_file_list(cache->files);cache->bytes=0;
-    for(unsigned i=0;i<cache->count;i++)cache->bytes+=cache->files[i].bytes;
+    unsigned listed=ram_file_list(cache->files);cache->count=0;cache->bytes=0;
+    for(unsigned i=0;i<listed;i++)if(!cache->files[i].directory){cache->count++;cache->bytes+=cache->files[i].bytes;}
     requests++;last=now;return 1;
 }
 int service_hold(u64 now){
