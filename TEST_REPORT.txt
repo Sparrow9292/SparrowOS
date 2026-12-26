@@ -1,24 +1,16 @@
-PASS: bounded 8-file CRUD, binary 32768-byte data, duplicate/capacity/path rejection, edit, zero length, deletion reuse, plan protection and independent file preservation
-PASS: explicit plan/confirm, cancellation, repeat format, GPT CRC/backup, mirrored FAT, sample write/read/erase, no external I/O
-PASS: actual nested FAT32 directories, independent reader, dot entries, same names in separate folders, empty folders, bounded slots, path/type/duplicate/nonempty rejection, tree validation, atomic restore and isolated deletion
-PASS: text creation, exact case/newline/tab, navigation and edit, save/reopen, dirty close, conflict, binary rejection, 32768 limit, format-generation guard, empty file
-PASS: V1 rejected, V3; nested tree, empty folder, fallback from checksum-valid invalid forest and nonempty-directory restore refusal
-PASS: archive 32768-byte binary and empty file, restart, nonempty restore refusal, replacement, interrupted bank commit, prior bank preserved, corrupt pair fails closed
-PASS: native SPX deterministic encoding/CRC, variable assignment, precedence, u32 wrap, comments, truncation, invalid syntax, depth, range, capacity and uninitialized references
-PASS: SPX1 valid entry and sections, every truncation, oversized payload, invalid metadata, all single-bit payload/checksum mutations
-PASS: common registration, duplicate rejection, transport dispatch, bounds, isolated failed device, counters
-PASS: FAT32 real fixture, root listing, fragmented chain, capacity, missing file, CRC/geometry failures, cyclic chain rejection
-PASS: nested directories, noncontiguous LFN chain across sectors, ASCII case fold, Cyrillic UTF-8, alias, exact bytes, strict paths and cap, corrupted LFN fallback, duplicate match and cyclic directory rejection
-PASS: exclusion of low RAM, framebuffer, reserved descriptors; >4 GiB; exhaustion; rejected invalid/double free
-PASS: adjacent range merging and coalescing after out-of-order frees
-PASS: rejected overlapping, overflowing, truncated maps and overflowing framebuffer
-PASS: allocation ledger capacity and recovery of all pages
-PASS: no autostart, invalid/format-pending denial, cache hit, lease prevents idle/stop, release timeout, page reclaim and restart
-PASS: fixed record, every byte corruption, absent/blank media, two slots, reboot restore, fallback, denied write, corrupt pair
-PASS: bounded USB MSC descriptor parsing, malformed interface/endpoint and BOT tag/signature/residue/status validation
-PASS: large import, Ctrl+S, exact bytes after latest and fallback, legacy marker refused, source images unchanged 8704
-PASS: three fresh VM starts; nested source and native SPX, real result 42; two V3 tree snapshots, empty-folder preservation, latest restored, damaged latest falls back, writes bounded and boot images unchanged
-PASS: USB enumeration and GPT/FAT32 mount
-PASS: protective MBR, both GPT CRCs, EFI partition, mirrored FAT, exact BOOTX64.EFI and EFI x64 subsystem
-SHA256 IMG: e3d753807ba986709477f4c710c01fee6cee16725f84cad894f5a9165276aadb
-Images are identical.
+# Sparrow OS 0.23 — проверка релиза
+
+- Проверены 116 файлов SHA256SUMS. Сборочная инструкция Makefile включена в архив и указывает на цели 0.23.
+- GCC/UBSan host-регресс прошёл: RAM FAT32, editor, custom archive, compiler source boundary 32768/32769, application parser, memory, FAT, paths, services, settings и USB.
+- Структура UEFI/GPT/FAT32 проверена тестом check_image.py.
+- Полный VM-регресс прошёл на qemu64/256 MiB/RAW и Nehalem/512 MiB/VDI. Включены процессная изоляция, планировщик, SATA/NVMe/EHCI USB2, FAT32, редактор и компилятор.
+- Проверен сценарий компилятора в VM: после перезапуска SPX повторно исполнился с результатом 42.
+- VM тестировались в snapshot-режиме. Физические устройства не записывались.
+- Снимки QEMU находятся в docs/0.23.
+- SHA-256 исходных образов в release build:
+  - SparrowOS-0.23.img: 3c2fb7900d1fa8f771cf935ea9ed8a89e73cd5ea3208a0621ef36310c3ffde53
+  - SparrowMedia-0.23.img: 7b8513110de38f728d60d6f7236a640cca932ab038d950e0cfad39f4af692876
+  - SparrowNvme-0.23.img: eaad63d179bd14b4665497fe18bede28dbfb979d6736a0d7f51541fcd621ea18
+  - SparrowUsb-0.23.img: 3277ec29da9c894e49c1500e9d2677bc7858339f56a12ffb25953ddc549275cf
+
+Это Developer Preview. Постоянная запись физических накопителей, реальная установка, сеть и Word/Excel/PDF приложения не реализованы.

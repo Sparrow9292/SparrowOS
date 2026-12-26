@@ -1,4 +1,4 @@
-# Sparrow OS 0.22 — файлы до 32 КиБ
+# Sparrow OS 0.23 — файлы до 32 КиБ
 
 В обычной сборке накопители SATA, NVMe и USB доступны только для чтения. RAM-диск теряет содержимое при выключении. В нём восемь общих мест для файлов и каталогов. Каждый файл занимает до 64 кластеров по 512 байт. При изменении дерева система проверяет пять затронутых секторов каждой копии FAT, FSInfo, каталоги и данные. Редактор принимает печатный ASCII и LF. Ограничения компилятора описаны в COMPILER.md.
 
@@ -8,7 +8,7 @@
 
 ## Отдельная лаборатория QEMU
 
-Только для одноразового синтетического файла из tests/settings_vm.py. Не подключайте реальные устройства. Проверяются модель SPARROW SETTINGS LAB, серийный номер SPARROW-SETTINGS-022, размер 2048 секторов и весь сектор 0 с маркером SPARROW SETTINGS LAB V022 и нулевым хвостом. Старые диски не переименовывайте и не перемаркировывайте. Миграция V1/V2 отсутствует.
+Только для одноразового синтетического файла из tests/settings_vm.py. Не подключайте реальные устройства. Проверяются модель SPARROW SETTINGS LAB, серийный номер SPARROW-SETTINGS-023, размер 2048 секторов и весь сектор 0 с маркером SPARROW SETTINGS LAB V023 и нулевым хвостом. Старые диски не переименовывайте и не перемаркировывайте. Миграция V1/V2 отсутствует.
 
 Тема занимает LBA 1 и 2. Команда `ramsave` записывает неактивный банк SPRFIL03 на LBA 16–528 или 529–1041. После очистки заголовка записывается тело из 512 секторов и последним новый заголовок с CRC32. Запись проверяется чтением. Команда `ramrestore` требует пустого RAM-диска и выбирает последний корректный снимок. CRC32 выявляет случайную порчу. Выживаемость при реальном отключении питания не проверялась.
 
@@ -17,15 +17,15 @@
 Внешние зависимости включают GCC, GNU binutils с i386pep, Make, Python 3, QEMU и OVMF 4M. Выполняйте из корня проекта. Ключ -B нужен для смены режима сборки.
 
 ```sh
-make -B LAB=1 build/SparrowOS-0.22.img
-mv build/SparrowOS-0.22.img build/SparrowOS-0.22-SettingsLab-VM-ONLY.img
+make -B LAB=1 build/SparrowOS-0.23.img
+mv build/SparrowOS-0.23.img build/SparrowOS-0.23-SettingsLab-VM-ONLY.img
 make -B
 python3 tests/check_image.py
 bash tests/host.sh
-export SETTINGS_LAB_IMAGE="$PWD/build/SparrowOS-0.22-SettingsLab-VM-ONLY.img"
+export SETTINGS_LAB_IMAGE="$PWD/build/SparrowOS-0.23-SettingsLab-VM-ONLY.img"
 LARGE_VM_ONLY=1 python3 tests/settings_vm.py
 TREE_VM_ONLY=1 python3 tests/settings_vm.py
-qemu-img convert -f raw -O vdi build/SparrowOS-0.22.img build/SparrowOS-0.22.vdi
+qemu-img convert -f raw -O vdi build/SparrowOS-0.23.img build/SparrowOS-0.23.vdi
 TEST_USB_PROBE=1 DISK_FORMAT=vdi python3 tests/smoke.py
 ```
 

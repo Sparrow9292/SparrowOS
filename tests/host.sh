@@ -6,7 +6,7 @@ check(){
     gcc -O1 -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all "tests/test_$name.c" "$@" -o "build/test_$name"
     case "$name" in
       app) build/test_app build/hello.spx ;;
-      paths|fat) "build/test_$name" build/SparrowMedia-0.22.img ;;
+      paths|fat) "build/test_$name" build/SparrowMedia-0.23.img ;;
       *) "build/test_$name" ;;
     esac
 }

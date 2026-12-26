@@ -11,6 +11,6 @@
 
 Следующие этапы: Unicode и каталоги/длинные имена, устойчивый общий файловый слой, редактор проектов, терминал и средства сборки собственного формата SPX, затем Sparrow Office, сетевые интерфейсы и отдельно устанавливаемый браузер. Произвольный C/JS/Python код не поддерживается; работает только ограниченный язык COMPILER.md.
 
-Проверка отдельной VM LAB в архиве: `EDITOR_VM_ONLY=1 SETTINGS_LAB_IMAGE="$PWD/build/SparrowOS-0.22-SettingsLab-VM-ONLY.img" python3 tests/settings_vm.py`. Требуется внешний QEMU/OVMF, с временным синтетическим диском. Не загружать LAB на реальном ПК.
+Проверка отдельной VM LAB в архиве: `EDITOR_VM_ONLY=1 SETTINGS_LAB_IMAGE="$PWD/build/SparrowOS-0.23-SettingsLab-VM-ONLY.img" python3 tests/settings_vm.py`. Требуется внешний QEMU/OVMF, с временным синтетическим диском. Не загружать LAB на реальном ПК.
 
 0.21: редактор принимает абсолютный короткий путь существующего RAM-каталога. Обычные корневые имена сохраняются. См. [TREE_LAB.md](TREE_LAB.md).

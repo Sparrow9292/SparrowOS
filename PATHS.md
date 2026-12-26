@@ -19,7 +19,7 @@ F7 показывает содержимое каталога после ком�
 - Поддерживаются существующие ограниченные GPT/FAT32 тома. Запись физических дисков, рекурсивное копирование, создание длинных имён в RAM, NTFS, exFAT, ext и открытие DOCX/XLSX/PDF ещё не реализованы. До промышленного использования требуется полноценная проверка файловой системы и безопасности. Не монтировать или устанавливать образ на рабочий диск.
 
 ## Тест
-`gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_paths.c src/fat.c -o /tmp/sparrow-paths-test && /tmp/sparrow-paths-test build/SparrowMedia-0.22.img`
+`gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_paths.c src/fat.c -o /tmp/sparrow-paths-test && /tmp/sparrow-paths-test build/SparrowMedia-0.23.img`
 В фикстуре каждый дополнительный носитель содержит вложенные Work files/Monthly reports, файлы Quarterly notes.txt, Отчёт за месяц.txt, Example source.c.
 LFN первой записи пересекает границу двух несмежных кластеров каталога. Тесты проверяют точное содержимое, aliases, ошибки checksum/ordinal/type/padding cluster/surrogate, запрещённые символы, циклическую цепочку, повторный alias, отказ при неверном пути и размере буфера.
 
