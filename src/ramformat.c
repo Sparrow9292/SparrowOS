@@ -8,8 +8,9 @@
 #define FATSZ 1024u
 #define DATA (START+RESERVED+2*FATSZ)
 #define CLUSTERS (PART-RESERVED-2*FATSZ)
-#define SLOTS 96u
-#define FILE_SECTORS 8u
+#define SLOTS (32u+RAM_FILE_LIMIT*FILE_SECTORS)
+#define FILE_SECTORS (RAM_FILE_BYTES/512u)
+#define FAT_USED ((3u+RAM_FILE_LIMIT*FILE_SECTORS+127u)/128u)
 typedef struct {u32 lba;u8 data[512];} Sector;
 static Sector slots[SLOTS],rollback[SLOTS];
 static RamTree current,candidate;
@@ -199,8 +200,8 @@ static void render_dir(const RamTree*t,unsigned parent,u8 b[512]){
         }
     }
 }
-static unsigned fat_render(const RamTree*t,u8 fat[512]){
-    zero(fat,512);w32(fat,0x0ffffff8u);w32(fat+4,0x0fffffffu);w32(fat+8,0x0fffffffu);
+static unsigned fat_render(const RamTree*t,u8 *fat){
+    zero(fat,512*FAT_USED);w32(fat,0x0ffffff8u);w32(fat+4,0x0fffffffu);w32(fat+8,0x0fffffffu);
     unsigned total=0;
     for(unsigned i=0;i<RAM_FILE_LIMIT;i++){
         unsigned n=sectors(t->node+i);total+=n;
@@ -216,8 +217,9 @@ static void render_sector(const RamTree*t,unsigned slot,unsigned sector,u8 b[512
 static int verify_sector(u32 lba,const u8*b){u8 got[512];return disk_read(index,lba,got)&&same(b,got,512);}
 static int verify_tree(const RamTree*t){
     if(!active()||!ram_tree_validate(t))return 0;
-    u8 b[512],expected[512];unsigned allocated=fat_render(t,b);
-    if(!verify_sector(START+RESERVED,b)||!verify_sector(START+RESERVED+FATSZ,b))return 0;
+    u8 b[512*FAT_USED],expected[512];unsigned allocated=fat_render(t,b);
+    for(unsigned k=0;k<FAT_USED;k++)
+        if(!verify_sector(START+RESERVED+k,b+512*k)||!verify_sector(START+RESERVED+FATSZ+k,b+512*k))return 0;
     zero(expected,512);w32(expected,0x41615252);w32(expected+484,0x61417272);
     w32(expected+488,CLUSTERS-1-allocated);w32(expected+492,0xffffffffu);w32(expected+508,0xaa550000);
     if(!verify_sector(START+1,expected)||!verify_sector(START+7,expected))return 0;
@@ -231,9 +233,11 @@ static void backup(void){for(unsigned i=0;i<SLOTS;i++){rollback[i].lba=slots[i].
 static void restore(unsigned old_used){for(unsigned i=0;i<SLOTS;i++){slots[i].lba=rollback[i].lba;cp(slots[i].data,rollback[i].data,512);}used=old_used;}
 static int commit_tree(const RamTree*t){
     if(!ram_tree_validate(t)||!verify_tree(&current))return 0;
-    unsigned old_used=used;u8 b[512];backup();
+    unsigned old_used=used;u8 b[512*FAT_USED];backup();
     unsigned allocated=fat_render(t,b);
-    if(!save(START+RESERVED,b)||!save(START+RESERVED+FATSZ,b)||!fsinfo(allocated))goto fail;
+    for(unsigned k=0;k<FAT_USED;k++)
+        if(!save(START+RESERVED+k,b+512*k)||!save(START+RESERVED+FATSZ+k,b+512*k))goto fail;
+    if(!fsinfo(allocated))goto fail;
     render_dir(t,0,b);if(!save(DATA,b))goto fail;
     for(unsigned i=0;i<RAM_FILE_LIMIT;i++)for(unsigned j=0;j<FILE_SECTORS;j++){
         render_sector(t,i,j,b);if(!save(DATA+base(i)+j-2,b))goto fail;

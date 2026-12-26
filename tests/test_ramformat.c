@@ -38,6 +38,10 @@ int main(void){
     assert(!ram_file_write("BAD.TXT",payload,RAM_FILE_BYTES+1,0)&&!ram_file_write("NO.TXT",payload,1,1));
     for(unsigned j=0;j<RAM_FILE_LIMIT;j++){char name[]="F0.TXT";name[1]+=(char)j;assert(ram_file_write(name,payload,RAM_FILE_BYTES,0));}
     assert(ram_file_list(files)==8&&!ram_file_write("EXTRA.TXT",payload,1,0)&&!ram_file_write("f0.txt",payload,1,0));
+    for(unsigned j=0;j<RAM_FILE_LIMIT;j++){
+        char name[]="F0.TXT";name[1]+=(char)j;
+        assert(ram_file_read(name,out,sizeof(out),&len)&&len==RAM_FILE_BYTES&&!memcmp(payload,out,len));
+    }
     assert(ram_file_read("f0.txt",out,sizeof(out),&len)&&len==RAM_FILE_BYTES&&!memcmp(payload,out,len));
     assert(!ram_file_read("f0.txt",out,2,&len));
     assert(ram_file_write("F0.TXT",(const u8*)"abc",3,1)&&ram_file_read("F0.TXT",out,sizeof(out),&len)&&len==3&&!memcmp(out,"abc",3));
@@ -47,6 +51,6 @@ int main(void){
     assert(ram_file_write("EMPTY.TXT",0,0,0)&&ram_file_read("empty.txt",out,sizeof(out),&len)&&len==0);
     assert(ram_file_write("EMPTY.TXT",payload,513,1)&&ram_file_read("EMPTY.TXT",out,sizeof(out),&len)&&len==513&&!memcmp(payload,out,len));
     assert(ram_file_list(files)==8&&ram_plan()&&ram_confirm()&&ram_file_list(files)==0&&!external_reads);
-    puts("PASS: bounded 8-file CRUD, binary 4096-byte data, duplicate/capacity/path rejection, edit, zero length, deletion reuse, plan protection and independent file preservation");
+    puts("PASS: bounded 8-file CRUD, binary 32768-byte data, duplicate/capacity/path rejection, edit, zero length, deletion reuse, plan protection and independent file preservation");
     puts("PASS: explicit plan/confirm, cancellation, repeat format, GPT CRC/backup, mirrored FAT, sample write/read/erase, no external I/O");
 }

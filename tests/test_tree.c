@@ -38,7 +38,7 @@ int main(void){
     broken=t;broken.node[0].parent=2;assert(!ram_tree_validate(&broken));
     broken=t;broken.node[1].parent=4;assert(!ram_tree_validate(&broken));
     broken=t;broken.node[4].parent=9;assert(!ram_tree_validate(&broken));
-    broken=t;broken.node[3].bytes=4097;assert(!ram_tree_validate(&broken));
+    broken=t;broken.node[3].bytes=32769;assert(!ram_tree_validate(&broken));
     broken=t;broken.data[2][0]=1;assert(!ram_tree_validate(&broken));
     broken=t;strcpy(broken.node[5].name,"SRC");assert(!ram_tree_validate(&broken)); /* sibling duplicate */
     assert(ram_dir_remove("/empty")&&ram_dir_make("/docs/new")&&ram_file_write("/docs/new/x.c",(const u8*)"x",1,0));

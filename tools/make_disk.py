@@ -46,6 +46,7 @@ def write_image(efi_path,out_path,media=False):
         extra=[(b'MEDIA   TXT',b'SPARROW SATA DATA MEDIA\r\nREAD ONLY TEST\r\n'+b'0123456789ABCDEF'*40),(b'DISKAPP SPX',(app_dir/'disk.spx').read_bytes())]
     else:
         extra=[(b'README  TXT',b'SPARROW OS BOOT DISK\r\nNATIVE SATA READ ONLY\r\n'),(b'HELLO   SPX',(app_dir/'hello.spx').read_bytes()),(b'CALC    SPX',(app_dir/'calc.spx').read_bytes())]
+        extra.append((b"LARGE   TXT",b"Sparrow large document 0123456789\n"*256))
 
     path=pathlib.Path(out_path)
     if path.exists() and not path.is_file(): raise ValueError('destination must be a regular file')

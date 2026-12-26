@@ -137,13 +137,13 @@ static int sata_read(unsigned i,u64 lba,u8 out[BLOCK_BYTES]){
  * the complete synthetic marker sector, including zero padding. */
 static int str_eq(const char*a,const char*b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
 static int marker(unsigned i){
-    static const char tag[]="SPARROW SETTINGS LAB V016";
+    static const char tag[]="SPARROW SETTINGS LAB V022";
     u8 b[512];if(!sata_read(i,0,b))return 0;
     for(unsigned j=0;j<512;j++)if(b[j]!=(j<sizeof(tag)-1?(u8)tag[j]:0))return 0;
     return 1;
 }
 static int exact(unsigned i){
-    return i<count&&devices[i].ready&&devices[i].sectors==SETTINGS_SECTORS&&str_eq(devices[i].model,"SPARROW SETTINGS LAB")&&str_eq(serial_number[i],"SPARROW-SETTINGS-016");
+    return i<count&&devices[i].ready&&devices[i].sectors==SETTINGS_SECTORS&&str_eq(devices[i].model,"SPARROW SETTINGS LAB")&&str_eq(serial_number[i],"SPARROW-SETTINGS-022");
 }
 int sata_settings_open(void){
     u32 a=1,b,c,d;__asm__ volatile("cpuid":"+a"(a),"=b"(b),"=c"(c),"=d"(d));

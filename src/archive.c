@@ -1,5 +1,5 @@
 /* Original fixed-volume, two-bank RAM snapshot laboratory.
- * Each bank is header + 64 sectors (8 x 4096 bytes). The active bank
+ * Each bank is header + 512 sectors (8 x 32768 bytes). The active bank
  * is never overwritten until the other bank has been fully committed.
  * This is a bounded test format, not a general-purpose filesystem. */
 #include "archive.h"
@@ -9,8 +9,7 @@ static ArchiveStatus status;
 typedef struct {u8 head[512];u8 body[ARCHIVE_BODY_BYTES];} Bank;
 static Bank active,scratch,check;
 static unsigned selected;
-static const char magic[]="SPRFIL02";
-static const char legacy[]="SPRFIL01";
+static const char magic[]="SPRFIL03";
 static RamTree tree;
 static void zero(u8*p,unsigned n){for(unsigned i=0;i<n;i++)p[i]=0;}
 static void cp(u8*d,const u8*s,unsigned n){for(unsigned i=0;i<n;i++)d[i]=s[i];}
@@ -19,23 +18,13 @@ static int blank(const u8*p,unsigned n){for(unsigned i=0;i<n;i++)if(p[i])return 
 static u32 get(const u8*p){return (u32)p[0]|(u32)p[1]<<8|(u32)p[2]<<16|(u32)p[3]<<24;}
 static void put(u8*p,u32 n){for(unsigned i=0;i<4;i++)p[i]=(u8)(n>>(8*i));}
 static u32 crc(const u8*p,unsigned len){u32 n=~0u;for(unsigned i=0;i<len;i++){n^=p[i];for(unsigned j=0;j<8;j++)n=(n>>1)^(0xedb88320u&(0u-(n&1u)));}return ~n;}
-static int alnum(u8 c){return (c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_';}
-static int filename(const u8*n){
-    unsigned i=0,j=0;
-    while(i<16&&n[i]&&n[i]!='.'){if(i>=8||!alnum(n[i]))return 0;i++;}
-    if(!i||i==16)return 0;
-    if(n[i]=='.'){i++;while(i<16&&n[i]){if(j++>=3||!alnum(n[i++]))return 0;}if(!j||i==16)return 0;}
-    return i<16&&blank(n+i,16-i);
-}
 static u8*entry(Bank*b,unsigned i){return b->head+32+20*i;}
 static const u8*centry(const Bank*b,unsigned i){return b->head+32+20*i;}
-/* V2 has a fixed slot table (name[13], kind, parent, reserved, length).
- * Legacy V1 snapshots are decoded as root-only files; first new save is V2.
+/* V3 has a fixed slot table (name[13], kind, parent, reserved, length).
  * Validate the complete forest before restoring anything to RAM. */
 static int validate(const Bank*b,ArchiveStatus*out){
     u32 version=get(b->head+8);
-    if(!((version==1&&same(b->head,(const u8*)legacy,8))||
-         (version==2&&same(b->head,(const u8*)magic,8)))||!get(b->head+12))return 0;
+    if(version!=3||!same(b->head,(const u8*)magic,8)||!get(b->head+12))return 0;
     unsigned count=get(b->head+16);
     if(count>RAM_FILE_LIMIT||get(b->head+508)!=crc(b->head,508)||get(b->head+20)!=crc(b->body,ARCHIVE_BODY_BYTES)||
        !blank(b->head+24,8)||!blank(b->head+32+20*RAM_FILE_LIMIT,508-32-20*RAM_FILE_LIMIT))return 0;
@@ -43,13 +32,7 @@ static int validate(const Bank*b,ArchiveStatus*out){
     for(unsigned i=0;i<RAM_FILE_LIMIT;i++){
         const u8*e=centry(b,i);const u8*d=b->body+i*RAM_FILE_BYTES;RamNode*n=tree.node+i;
         unsigned len=get(e+16);
-        if(version==1){
-            if(i>=count){if(!blank(e,20)||!blank(d,RAM_FILE_BYTES))return 0;continue;}
-            if(!filename(e))return 0;
-            n->kind=RAM_NODE_FILE;
-        }else{
-            n->kind=e[13];n->parent=e[14];n->reserved=e[15];
-        }
+        n->kind=e[13];n->parent=e[14];n->reserved=e[15];
         cp((u8*)n->name,e,13);n->bytes=len;cp(tree.data[i],d,RAM_FILE_BYTES);
         if(n->kind)live++;
     }
@@ -90,7 +73,7 @@ int archive_save(void){
     if(!ram_tree_export(&tree))return 0;
     unsigned count=0;
     zero(scratch.head,512);zero(scratch.body,ARCHIVE_BODY_BYTES);
-    cp(scratch.head,(const u8*)magic,8);put(scratch.head+8,2);put(scratch.head+12,status.sequence+1);
+    cp(scratch.head,(const u8*)magic,8);put(scratch.head+8,3);put(scratch.head+12,status.sequence+1);
     for(unsigned i=0;i<RAM_FILE_LIMIT;i++){
         u8*e=entry(&scratch,i);const RamNode*n=tree.node+i;
         cp(e,(const u8*)n->name,13);e[13]=n->kind;e[14]=n->parent;e[15]=n->reserved;

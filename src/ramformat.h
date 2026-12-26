@@ -13,7 +13,7 @@ int ram_confirm(void);
 int ram_seed(void);
 int ram_verify_sample(void);
 #define RAM_FILE_LIMIT 8u
-#define RAM_FILE_BYTES 4096u
+#define RAM_FILE_BYTES 32768u
 #define RAM_PATH_CAP 105u
 enum {RAM_NODE_EMPTY,RAM_NODE_FILE,RAM_NODE_DIR};
 typedef struct {char name[13];u8 kind,parent,reserved;u32 bytes;} RamNode;

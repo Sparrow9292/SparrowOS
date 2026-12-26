@@ -1,9 +1,9 @@
 #ifndef SPARROW_ARCHIVE_H
 #define SPARROW_ARCHIVE_H
 #include "ramformat.h"
-#define ARCHIVE_SECTORS 65u
+#define ARCHIVE_SECTORS (1u+ARCHIVE_BODY_BYTES/512u)
 #define ARCHIVE_FIRST_LBA 16u
-#define ARCHIVE_BODY_BYTES (64u*512u)
+#define ARCHIVE_BODY_BYTES (RAM_FILE_LIMIT*RAM_FILE_BYTES)
 enum {ARCHIVE_OFF,ARCHIVE_EMPTY,ARCHIVE_READY,ARCHIVE_SAVED,ARCHIVE_RESTORED,ARCHIVE_INVALID};
 typedef struct {unsigned state,count;u32 sequence;} ArchiveStatus;
 void archive_init(void);
