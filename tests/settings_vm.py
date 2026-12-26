@@ -6,7 +6,7 @@ r=pathlib.Path(__file__).resolve().parents[1]
 qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
 ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
 lab=pathlib.Path(os.environ['SETTINGS_LAB_IMAGE']).resolve()
-normal=r/'build/SparrowOS-0.22.img'
+normal=r/'build/SparrowOS-0.23.img'
 def read_obj(p,timeout=10):
     data=b'';end=time.monotonic()+timeout
     while time.monotonic()<end:
@@ -37,7 +37,7 @@ def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 before={p:digest(p) for p in (lab,normal)}
 with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
     t=pathlib.Path(td)
-    fixture=t/'settings.img'; original=bytearray(2048*512);tag=b'SPARROW SETTINGS LAB V022';original[:len(tag)]=tag
+    fixture=t/'settings.img'; original=bytearray(2048*512);tag=b'SPARROW SETTINGS LAB V023';original[:len(tag)]=tag
     fixture.write_bytes(original)
     def run(label,boot,expect,disk=fixture,theme=None,persist=False,wrong_serial=False,actions=()):
         assert boot in (lab,normal) and boot.is_file()
@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
              '-drive',f'if=none,id=bootdisk,format=raw,snapshot=on,file={boot}',
              '-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,model=SPARROW TEST HDD']
         if disk is not None:
-            cmd+=['-drive',f'if=none,id=settings,format=raw,file={disk}', '-device','ide-hd,drive=settings,bus=ide.1,model=SPARROW SETTINGS LAB,serial='+('WRONG-SERIAL' if wrong_serial else 'SPARROW-SETTINGS-022')]
+            cmd+=['-drive',f'if=none,id=settings,format=raw,file={disk}', '-device','ide-hd,drive=settings,bus=ide.1,model=SPARROW SETTINGS LAB,serial='+('WRONG-SERIAL' if wrong_serial else 'SPARROW-SETTINGS-023')]
         cmd+=['-display','none','-vga','std','-net','none','-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
         if os.environ.get('QEMU_DATA'):cmd.extend(['-L',os.environ['QEMU_DATA']])
         with (r/'build'/('settings-'+label+'-qemu.log')).open('wb') as l:

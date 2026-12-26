@@ -2,7 +2,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-static u8 b[4096],copy[4096];
+static u8 b[COMPILER_FILE_MAX],copy[COMPILER_FILE_MAX];
+static u8 large_source[COMPILER_SOURCE_MAX+1];
 static CompileResult r;
 static void good(const char*s,u32 want){
     AppImage p;
@@ -31,5 +32,13 @@ int main(void){
     /* Every strict prefix of valid source lacks a complete body. */
     const char*src="int main(){int a=12;int b=30;return a+b;}";
     for(usize i=0;i<strlen(src);i++)assert(!compiler_build((const u8*)src,i,b,sizeof(b),&r)&&!r.length);
-    puts("PASS: native SPX deterministic encoding/CRC, variable assignment, precedence, u32 wrap, comments, truncation, invalid syntax, depth, range, capacity and uninitialized references");
+    const char *prefix="int main(){return 42;}\n//";
+    usize plen=strlen(prefix);
+    memcpy(large_source,prefix,plen);
+    memset(large_source+plen,'x',COMPILER_SOURCE_MAX-plen);
+    assert(compiler_build(large_source,COMPILER_SOURCE_MAX,b,sizeof(b),&r));
+    assert(r.expected==42&&r.length<=COMPILER_FILE_MAX);
+    large_source[COMPILER_SOURCE_MAX]='x';
+    assert(!compiler_build(large_source,COMPILER_SOURCE_MAX+1,b,sizeof(b),&r)&&!r.length);
+    puts("PASS: native SPX deterministic encoding/CRC, variable assignment, precedence, u32 wrap, comments, 32768-byte source bound, truncation, invalid syntax, depth, range, capacity and uninitialized references");
 }

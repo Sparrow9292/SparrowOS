@@ -885,7 +885,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.22  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.23  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK","F11 TASKS+","F12 EDITOR"};
     for(unsigned i=0;i<12;i++){int tw=(w-2*m)/12;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -1072,7 +1072,7 @@ static void scan(u8 k){
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.22\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.23\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -1124,7 +1124,7 @@ void kernel_main(const BootInfo *info){
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
     scheduler_workers(0);serial("SPARROW: DEMO WORKERS OFF BY DEFAULT / HLT IDLE\n");
-    logline("SPARROW OS 0.22 / NATIVE X86-64");
+    logline("SPARROW OS 0.23 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){
