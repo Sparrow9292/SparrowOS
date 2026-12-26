@@ -1,9 +1,11 @@
-# Sparrow OS 0.14 — Developer Preview
+# Sparrow OS 0.15 — Developer Preview
 Независимая экспериментальная ОС для x86-64 с UEFI. Собственный загрузчик, ядро, физическая и виртуальная память, таблицы процессора, обработчики исключений, системный таймер, планировщик задач, первые пользовательские адресные пространства и системные вызовы, ранний терминал и графический вывод. Это настоящий загрузочный образ, не визуальный макет. Linux, BSD, Windows, macOS, чужие готовые системные библиотеки или драйверы в образ не включены. Встроенное ПО UEFI и внешние инструменты разработки не являются частью распространяемого образа. До полноценной дистрибуции необходим аудит прав, названия и безопасности.
 
-## Реализовано в 0.14
+## Реализовано в 0.15
+- [Лаборатория настроек](SETTINGS_LAB.md): отдельная сборка только для VM сохраняет тему в двух CRC32-записях специально маркированного синтетического SATA-диска. При новой загрузке восстанавливает последнюю целостную; без диска, при неверной идентификации или повреждении обеих записей сохраняет только сеанс. Обычная сборка по-прежнему без физических записей.
+- [План Sparrow Office](OFFICE.md): DOCX, XLSX, PDF; редакторы и просмотрщик ещё не реализованы.
 - F9 FILES: собственные операции над файлами в RAM FAT32 — создание, чтение, изменение, удаление, список. 8 файлов по 4 KiB, строгие короткие имена 8.3, ограниченный редактор текста в F2 и двоичные данные в тестовом API; без физических записей. Проверка зеркальных FAT, независимых цепочек, метаданных и чтения, откат содержимого RAM при ошибке проверки.
-- F10 LOOK: пять оригинальных оформлений Dark, Light, Ocean, Sunset, Graphite. Меняется вся оболочка. [Темы и план автоматической смены](THEMES.md); сохранение темы и автоматический режим пока не реализованы.
+- F10 LOOK: пять оригинальных оформлений Dark, Light, Ocean, Sunset, Graphite. Меняется вся оболочка. [Темы и план автоматической смены](THEMES.md); в обычной сборке тема сеансовая; экспериментальное сохранение в отдельной VM LAB. Автоматический режим пока не реализован.
 - F8 FORMAT LAB: оригинальное нативное форматирование изолированного RAM-диска (66 MiB логически, раздел FAT32 64 MiB). F2: formatram — план; confirmram — явное подтверждение; cancelram — отмена; ramfile — запись тестового SAMPLE.TXT; ramcheck — чтение. F9/F2: ramnew name.txt text, ramedit name.txt text, ramread name.txt, ramdel name.txt, ramlist. Оба GPT-заголовка/таблицы, зеркальные FAT и BPB/FSInfo, повторное монтирование, пустой корень. Повторный формат очищает тестовый файл. Запись только во внутренний массив RAM, без команды записи SATA/NVMe/USB. Содержимое исчезает при перезагрузке.
 - [Проект локальных учётных записей](ACCOUNTS.md): роли, UID, права на файлы, защищённый вход, блокировка, переключение. Пока спецификация, не реализованная авторизация.
 - Собственный USB 2.0 EHCI: обнаружение PCI-контроллера, переход под управление ядра, сброс root-порта, стандартные управляющие запросы, чтение USB-дескрипторов, выбор конфигурации, очереди DMA и поллинг. Поддержка одного прямого high-speed устройства Mass Storage/Bulk-Only, LUN 0, 512-байтовые сектора. Сторонний USB-стек не импортирован.
@@ -20,7 +22,7 @@
 F1 — основной экран, F2 — терминал, F3 — информация, F4 — живой монитор задач, F5 — менеджер процессов, F6 — центр приложений, F7 — накопители, F8 — лаборатория форматирования RAM, F9 — файлы RAM, F10 — темы. Команды help, info, mem, memtest, break, vm, vmtest, isttest, calc 12+30, tasks, schedtest, taskpause, taskresume, users, usertest, procnew, procrun, procstop, proctest, procs, preempt, bgstart, bgstop, bgstat, bgfault, apphello, appcalc, apptest, appinfo, disks, disktest, diskrun, nvmerun, usbrun, fragcheck, formatram, confirmram, cancelram, ramfile, ramcheck. faulttest и gpfaulttest вызывают намеренную аварийную остановку VM; не использовать вне тестового окружения.
 
 ## Сборка
-Внешние GCC, GNU ld с PE x86-64, objdump, objcopy, Make и Python 3; `make`; `python3 tests/check_image.py`. Тест физической памяти на хосте: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_memory.c src/memory.c -o /tmp/sparrow-memory-test && /tmp/sparrow-memory-test`. Это внешние инструменты, не код внутри образа. Проверка SPX-парсера на хосте: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_app.c src/app.c -o /tmp/sparrow-app-test && /tmp/sparrow-app-test build/hello.spx`. Проверка файловой системы на хосте: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_fat.c src/fat.c -o /tmp/sparrow-fat-test && /tmp/sparrow-fat-test build/SparrowMedia-0.14.img`. Проверка общего блочного слоя: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_block.c src/disk.c -o /tmp/sparrow-block-test && /tmp/sparrow-block-test`. Проверка USB-парсера и BOT на хосте: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_usb.c src/usb_protocol.c -o /tmp/sparrow-usb-test && /tmp/sparrow-usb-test`. Тест RAM-форматирования на хосте: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_ramformat.c src/ramformat.c src/disk.c src/fat.c -o /tmp/sparrow-ramformat-test && /tmp/sparrow-ramformat-test`. Реальные снимки из QEMU: build/*-amd.png, build/*-intel.png.
+Внешние GCC, GNU ld с PE x86-64, objdump, objcopy, Make и Python 3; `make`; `python3 tests/check_image.py`. Тест физической памяти на хосте: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_memory.c src/memory.c -o /tmp/sparrow-memory-test && /tmp/sparrow-memory-test`. Это внешние инструменты, не код внутри образа. Проверка SPX-парсера на хосте: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_app.c src/app.c -o /tmp/sparrow-app-test && /tmp/sparrow-app-test build/hello.spx`. Проверка файловой системы на хосте: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_fat.c src/fat.c -o /tmp/sparrow-fat-test && /tmp/sparrow-fat-test build/SparrowMedia-0.15.img`. Проверка общего блочного слоя: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_block.c src/disk.c -o /tmp/sparrow-block-test && /tmp/sparrow-block-test`. Проверка USB-парсера и BOT на хосте: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_usb.c src/usb_protocol.c -o /tmp/sparrow-usb-test && /tmp/sparrow-usb-test`. Тест RAM-форматирования на хосте: `gcc -Wall -Wextra -Werror -fsanitize=undefined tests/test_ramformat.c src/ramformat.c src/disk.c src/fat.c -o /tmp/sparrow-ramformat-test && /tmp/sparrow-ramformat-test`. Реальные снимки из QEMU: build/*-amd.png, build/*-intel.png.
 
 ## Ограничения
 Проверено только в виртуальных конфигурациях; физические ПК, VirtualBox и другие платформы ещё не испытаны. Нативные SATA AHCI, NVMe и EHCI USB 2.0 BOT читают 512-байтовые секторы, ограниченный GPT/FAT32, без записи. xHCI/USB3/UAS, USB hubs, hotplug, SD, ATAPI/CD/DVD, exFAT, NTFS, ext, 4Kn, форматирование физических дисков, дефрагментация, TRIM и установщик пока не реализованы. Один CPU, фиксированные задачи CPL0 и два встроенных фоновых задания CPL3. SPX: встроенный read-only каталог или отдельные контролируемые тестовые файлы, одна страница кода/данных/стека и ограниченный таймером синхронный запуск. Не запускать произвольный или недоверенный пользовательский код. Тесты подтверждают отдельные механизмы чтения, проверки формата и изоляции; не доказывают промышленную безопасность.
@@ -31,13 +33,13 @@ F1 — основной экран, F2 — терминал, F3 — информ
 
 ## Реальные тестовые снимки
 
-- [theme-light-amd.png](docs/screenshots/v0.14/theme-light-amd.png)
-- [theme-ocean-amd.png](docs/screenshots/v0.14/theme-ocean-amd.png)
-- [theme-sunset-amd.png](docs/screenshots/v0.14/theme-sunset-amd.png)
-- [theme-graphite-amd.png](docs/screenshots/v0.14/theme-graphite-amd.png)
-- [files-light-amd.png](docs/screenshots/v0.14/files-light-amd.png)
+- [settings-save-ocean.png](docs/screenshots/v0.15/settings-save-ocean.png)
+- [settings-restore-ocean.png](docs/screenshots/v0.15/settings-restore-ocean.png)
+- [settings-recover-ocean.png](docs/screenshots/v0.15/settings-recover-ocean.png)
+- [settings-corrupt-fallback.png](docs/screenshots/v0.15/settings-corrupt-fallback.png)
+- [settings-absent-fallback.png](docs/screenshots/v0.15/settings-absent-fallback.png)
 
-[Все снимки v0.14](docs/screenshots/v0.14) · [Отчёт тестирования](docs/screenshots/v0.14/TEST_REPORT.txt)
+[Все снимки v0.15](docs/screenshots/v0.15) · [Отчёт тестирования](docs/screenshots/v0.15/TEST_REPORT.txt)
 
 ## Макет первого запуска (не установщик)
 [Интерактивный HTML](interface/welcome/SparrowOS_First_Start.html) · [24 проверки](interface/welcome/TEST_REPORT.txt)

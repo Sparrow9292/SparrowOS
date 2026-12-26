@@ -1,0 +1,45 @@
+Sparrow OS 0.15 — Developer Preview, 2026-12-26
+Original freestanding x86-64 PE EFI; no other OS runtime.
+Independent clean default build reproduced EFI, RAW boot/data images, SPX packages; lab clean rebuild reproduced lab boot image. VDI compared equal to RAW. SHA-256 unchanged after the VM tests. Ordinary SATA object contains no sata_settings_* symbols.
+Host UBSan checks PASS: memory allocator, SPX parser, FAT reader, disk registry, USB protocol, RAM CRUD/formatter, settings record and two-slot failure/restore behavior. Settings fixture corruption test flipped one bit separately in every record byte; all rejected. Mock failed-write case rejected and prior record retained.
+QEMU/OVMF x86-64 full normal smoke: qemu64 256 MiB RAW, Nehalem 512 MiB VDI. Both passed including 289 dynamic jobs created/reaped, previous SATA/NVMe/USB reading and app execution, RAM format and multi-file CRUD, five themes. Initial qemu64 attempt concurrently with Intel and settings test timed out waiting for a file-create keyboard marker; immediate standalone rerun passed unchanged binaries. Intel and LAB passed first run.
+Separate VM-only settings test: nine fresh QEMU starts using a disposable 1 MiB file and snapshot boot image. Default build could not write, Ocean saved and restored on fresh boot, Sunset saved to alternate record, corrupt newest falls back to Ocean, corrupt both/absent/wrong serial/wrong marker remain session-only. Only two designated record sectors changed; no physical media touched. Screenshots are actual VM captures. The lab executable is for VM only and separate from normal image; no general filesystem persistence, physical format, defrag/TRIM, account authentication, automatic theme switching or Office compatibility yet.
+
+--- RAW / qemu64 ---
+PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
+PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
+PASS: live kernel accepts keyboard input and computes 12+30=42
+PASS: keyboard scan-code path changes system view
+PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
+PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces
+PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session
+PASS: 276 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts
+PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued
+PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and two CPL0 workers share one timer; background stop reclaims memory
+PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces
+PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped
+PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed
+PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression
+PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10
+PASS: deliberate invalid opcode caught; diagnostic panic screen, no reboot
+
+--- VDI / Nehalem ---
+PASS: own CR3, GDT, TSS, IST, hardware page protection and enabled IRQs after ExitBootServices
+PASS: wrote and read real allocated page, checked RO/NX/unmapped faults and seven stack guards, recovered, returned from alternate stack
+PASS: live kernel accepts keyboard input and computes 12+30=42
+PASS: keyboard scan-code path changes system view
+PASS: native IRQ clock, non-yielding workers switched, pause/resume, live F4 monitor and terminal scheduler test
+PASS: two non-yielding CPL3 loops; IRQ0 advanced 20 ticks; 9 CR3 switches; each advanced in at least 3 slices; restored CPL0 and reaped both spaces
+PASS: IRQ0 kernel scheduling and worker progress restored after CPL3 session
+PASS: 276 dynamic jobs created and reaped, capacity rejection, fresh zero data, non-LIFO reuse, fault exits and unchanged physical/table allocation counts
+PASS: actual CPL3, separate CR3 roots, scalar system calls, hardware supervisor read denial, user fault containment; another process continued
+PASS: live kernel GUI accepts keyboard and calculates 42 while two CPL3 jobs and two CPL0 workers share one timer; background stop reclaims memory
+PASS: background CPL3 #UD removed only its job, other user job and kernel workers progressed, returned both spaces
+PASS: independent SPX1 hello and calculator executed in CPL3; 12 malformed packages and six unsafe pointer requests rejected; timer-limited loop and #UD isolated; six apps reaped
+PASS: SATA HDD, SATA SSD, NVMe and USB mass storage via shared block layer; native GPT/FAT32 fragmented files; three disk-only SPX apps executed
+PASS: confirmed RAM-only FAT32 format, sample write/read, cancellation preservation, repeat format erases sample, external read regression
+PASS: native file create/edit/read/delete, duplicate rejection and preserved other file; five real theme palettes switched by F10
+PASS: deliberate general protection fault with hardware error code caught; diagnostic panic screen, no reboot
+
+--- SETTINGS VM LAB ---
+PASS: default build cannot write settings, lab saves two slots, real new VM restores Ocean, newer record corruption falls back, both corrupt/absent/wrong identity/marker remain session-only; only two settings sectors changed; boot images unchanged

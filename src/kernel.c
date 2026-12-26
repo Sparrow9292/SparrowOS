@@ -13,6 +13,7 @@
 #include "app.h"
 #include "usb.h"
 #include "ramformat.h"
+#include "settings.h"
 
 static BootInfo hw;
 static unsigned view=0, shift_down=0, e0=0, theme=0;
@@ -540,9 +541,12 @@ static void draw_appearance(void){
     text(m+16,y+245,"1 DARK   2 LIGHT   3 OCEAN   4 SUNSET   5 GRAPHITE",1,ink);
     char line[72];copy(line,"ACTIVE THEME: ",72);append(line,theme_names[theme],72);
     text(m+16,y+283,line,2,teal);
-    text(m+16,y+318,"SESSION ONLY. AUTO BY TIME AND PER-ACCOUNT SAVE: PLANNED.",1,muted);
+    SettingsStatus pref=settings_status();
+    text(m+16,y+318,pref.state==SETTINGS_RESTORED?"SETTINGS RESTORED FROM VM LAB DISK":pref.state==SETTINGS_SAVED?"SETTINGS SAVED TO VM LAB DISK":pref.state==SETTINGS_EMPTY?"VM LAB DISK READY / CHOOSE A THEME":pref.state==SETTINGS_INVALID?"SETTINGS INVALID / SESSION ONLY":"SESSION ONLY / NO WRITABLE SETTINGS DISK",1,muted);
+    text(m+16,y+343,"AUTO BY TIME AND PER-ACCOUNT SAVE: PLANNED.",1,muted);
 }
-static void theme_select(unsigned t){if(t<5){theme=t;char line[72];copy(line,"THEME: ",72);append(line,theme_names[t],72);logline(line);view=9;}}
+static void theme_select(unsigned t){if(t<5){theme=t;char line[72];copy(line,"THEME: ",72);append(line,theme_names[t],72);logline(line);
+        logline(settings_save(t)?"SETTINGS SAVE: PASS":"SETTINGS SAVE: SESSION ONLY");view=9;}}
 static int starts(const char*a,const char*b){while(*b)if(*a++!=*b++)return 0;return 1;}
 static int file_command(const char*c){
     unsigned op=0,off=0;
@@ -587,7 +591,7 @@ static void draw(void){
     box(0,0,w,48,0x0c182b);box(0,47,w,1,border);
     sparrow_logo(m,7);
     text(m+36,17,"SPARROW OS",2,ink);
-    text(w-182,20,"KERNEL 0.14  /  UEFI",1,muted);
+    text(w-182,20,"KERNEL 0.15  /  UEFI",1,muted);
     int taskh=42;box(0,h-taskh,w,taskh,0x0a1424);box(0,h-taskh,w,1,border);
     const char* tabs[]={"F1 DESKTOP","F2 TERMINAL","F3 SYSTEM","F4 TASKS","F5 USERS","F6 APPS","F7 STORAGE","F8 FORMAT","F9 FILES","F10 LOOK"};
     for(unsigned i=0;i<10;i++){int tw=(w-2*m)/10;if(tw>146)tw=146;int tx=m+(int)i*tw;box(tx,h-33,tw-8,24,i==view?0x29495b:panel);text(tx+8,h-25,tabs[i],1,i==view?teal:muted);}
@@ -725,7 +729,7 @@ static void scan(u8 k){
 void kernel_main(const BootInfo *info){
     hw=*info;serial_init();cpu_detect();
     serial("SPARROW: EXIT_BOOT_SERVICES OK\n");
-    serial("SPARROW: ORIGINAL KERNEL 0.14\n");
+    serial("SPARROW: ORIGINAL KERNEL 0.15\n");
     gdt_init();gdt_ok=gdt_verify();
     serial(gdt_ok?"SPARROW: OWN GDT TSS PASS\n":"SPARROW: OWN GDT TSS FAIL\n");
     exceptions_init();
@@ -745,6 +749,12 @@ void kernel_main(const BootInfo *info){
     serial(vm_ok?"SPARROW: VM PROTECTION PASS\n":"SPARROW: VM PROTECTION FAIL\n");
     if(!vm_ok){for(;;)__asm__ volatile("cli; hlt");}
     unsigned drives=disk_init();
+    settings_init();SettingsStatus pref=settings_status();
+    if(pref.state==SETTINGS_RESTORED){
+        theme=pref.theme;char msg[72];copy(msg,"SETTINGS RESTORED: ",72);append(msg,theme_names[theme],72);logline(msg);
+    }else if(pref.state==SETTINGS_EMPTY)logline("SETTINGS LAB: EMPTY");
+    else if(pref.state==SETTINGS_INVALID)logline("SETTINGS LAB: INVALID / SESSION ONLY");
+    else logline("SETTINGS LAB: DISABLED OR ABSENT");
     diagnostic_line("USB STAGE: ",usb_stage());
     for(unsigned i=0;i<drives;i++)fat_mount(i,&volumes[i]);
     if(drives)serial("SPARROW: BLOCK DRIVERS READY\n");
@@ -768,7 +778,7 @@ void kernel_main(const BootInfo *info){
         for(;;)__asm__ volatile("cli; hlt");
     }
     serial("SPARROW: USER PREEMPTION PASS\n");
-    logline("SPARROW OS 0.14 / NATIVE X86-64");
+    logline("SPARROW OS 0.15 / NATIVE X86-64");
     logline("BOOT SERVICES EXITED; TYPE HELP.");
     draw();serial("SPARROW: DESKTOP READY\n");
     for(;;){

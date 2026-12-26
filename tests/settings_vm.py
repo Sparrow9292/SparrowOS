@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""VM-only acceptance test. Every write targets a fresh regular synthetic file.
+The boot image uses QEMU snapshot=on; no physical disks are referenced."""
+import tempfile,pathlib,subprocess,shutil,os,json,time,select,hashlib,struct,zlib
+r=pathlib.Path(__file__).resolve().parents[1]
+qemu=os.environ.get('QEMU_BIN','qemu-system-x86_64')
+ovmf=pathlib.Path(os.environ.get('OVMF_DIR','/usr/share/OVMF'))
+lab=pathlib.Path(os.environ['SETTINGS_LAB_IMAGE']).resolve()
+normal=r/'build/SparrowOS-0.15.img'
+def read_obj(p,timeout=10):
+    data=b'';end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        if not select.select([p.stdout],[],[],max(0,end-time.monotonic()))[0]:break
+        b=p.stdout.read(1)
+        if not b:raise RuntimeError('QMP disconnected')
+        data+=b
+        if data.endswith(b'\n'):return json.loads(data)
+    raise RuntimeError('QMP timeout')
+def qmp(p,req):
+    p.stdin.write(json.dumps(req).encode()+b'\n');p.stdin.flush()
+    while True:
+        reply=read_obj(p)
+        if 'error' in reply:raise RuntimeError(reply['error'])
+        if 'return' in reply:return reply['return']
+def key(p,k):
+    qmp(p,{'execute':'send-key','arguments':{'keys':[{'type':'qcode','data':k}],'hold-time':30}})
+    time.sleep(.15)
+def wait(p,serial,token):
+    end=time.monotonic()+80
+    while time.monotonic()<end:
+        if p.poll() is not None:raise RuntimeError('VM exited')
+        d=serial.read_bytes() if serial.exists() else b''
+        if token in d:return
+        time.sleep(.1)
+    raise RuntimeError(f'Missing {token!r}: {d[-2000:]!r}')
+def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+before={p:digest(p) for p in (lab,normal)}
+with tempfile.TemporaryDirectory(prefix='sparrow-settings-lab-') as td:
+    t=pathlib.Path(td)
+    fixture=t/'settings.img'; original=bytearray(2048*512);tag=b'SPARROW SETTINGS LAB V015';original[:len(tag)]=tag
+    fixture.write_bytes(original)
+    def run(label,boot,expect,disk=fixture,theme=None,persist=False,wrong_serial=False):
+        assert boot in (lab,normal) and boot.is_file()
+        if disk is not None: assert disk.is_file() and disk.parent==t
+        v=t/(label+'-vars.fd');shutil.copyfile(ovmf/'OVMF_VARS_4M.fd',v);serial=t/(label+'.log')
+        cmd=[qemu,'-machine','q35','-accel','tcg','-m','256','-cpu','qemu64','-smp','1',
+             '-drive',f'if=pflash,format=raw,readonly=on,file={ovmf/"OVMF_CODE_4M.fd"}',
+             '-drive',f'if=pflash,format=raw,file={v}',
+             '-drive',f'if=none,id=bootdisk,format=raw,snapshot=on,file={boot}',
+             '-device','ide-hd,drive=bootdisk,bus=ide.0,bootindex=1,model=SPARROW TEST HDD']
+        if disk is not None:
+            cmd+=['-drive',f'if=none,id=settings,format=raw,file={disk}', '-device','ide-hd,drive=settings,bus=ide.1,model=SPARROW SETTINGS LAB,serial='+('WRONG-SERIAL' if wrong_serial else 'SPARROW-SETTINGS-015')]
+        cmd+=['-display','none','-vga','std','-net','none','-serial',f'file:{serial}','-qmp','stdio','-no-reboot']
+        if os.environ.get('QEMU_DATA'):cmd.extend(['-L',os.environ['QEMU_DATA']])
+        with (r/'build'/('settings-'+label+'-qemu.log')).open('wb') as l:
+            p=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=l,bufsize=0)
+            try:
+                read_obj(p,15);qmp(p,{'execute':'qmp_capabilities'})
+                wait(p,serial,b'SPARROW: DESKTOP READY');wait(p,serial,expect)
+                key(p,'f10');wait(p,serial,b'VIEW 9')
+                if theme:
+                    key(p,theme);wait(p,serial,b'SETTINGS SAVE: PASS' if persist else b'SETTINGS SAVE: SESSION ONLY')
+                time.sleep(.35)
+                qmp(p,{'execute':'screendump','arguments':{'filename':str(r/'build'/('settings-'+label+'.ppm'))}})
+                qmp(p,{'execute':'quit'});p.wait(10)
+                (r/'build'/('serial-settings-'+label+'.log')).write_bytes(serial.read_bytes())
+            finally:
+                if p.poll() is None:p.terminate();p.wait(10)
+    run('default-readonly',normal,b'SETTINGS LAB: DISABLED OR ABSENT',theme='3')
+    assert fixture.read_bytes()==original
+    run('save-ocean',lab,b'SETTINGS LAB: EMPTY',theme='3',persist=True)
+    b=fixture.read_bytes();assert b[:512]==original[:512] and b[1536:]==original[1536:] and b[512:520]==b'SPRPREF1'
+    assert struct.unpack_from('<II',b,524)==(1,2) and zlib.crc32(b[512:1020])==struct.unpack_from('<I',b,1020)[0]
+    run('restore-ocean',lab,b'SETTINGS RESTORED: OCEAN')
+    assert fixture.read_bytes()==b
+    run('save-sunset',lab,b'SETTINGS RESTORED: OCEAN',theme='4',persist=True)
+    b=fixture.read_bytes();assert b[:512]==original[:512] and b[1536:]==original[1536:]
+    assert struct.unpack_from('<II',b,1036)==(2,3) and zlib.crc32(b[1024:1532])==struct.unpack_from('<I',b,1532)[0]
+    bad=bytearray(b);bad[1050]^=1;fixture.write_bytes(bad)
+    run('recover-ocean',lab,b'SETTINGS RESTORED: OCEAN')
+    assert fixture.read_bytes()==bad
+    bad[540]^=1;fixture.write_bytes(bad)
+    run('corrupt-fallback',lab,b'SETTINGS LAB: INVALID / SESSION ONLY',theme='2')
+    assert fixture.read_bytes()==bad
+    run('absent-fallback',lab,b'SETTINGS LAB: DISABLED OR ABSENT',disk=None,theme='2')
+    fixture.write_bytes(original)
+    run('wrong-identity',lab,b'SETTINGS LAB: DISABLED OR ABSENT',theme='3',wrong_serial=True)
+    assert fixture.read_bytes()==original
+    bad=bytearray(original);bad[0]^=1;fixture.write_bytes(bad)
+    run('wrong-marker',lab,b'SETTINGS LAB: DISABLED OR ABSENT',theme='3')
+    assert fixture.read_bytes()==bad
+assert all(digest(p)==h for p,h in before.items())
+print('PASS: default build cannot write settings, lab saves two slots, real new VM restores Ocean, newer record corruption falls back, both corrupt/absent/wrong identity/marker remain session-only; only two settings sectors changed; boot images unchanged')
